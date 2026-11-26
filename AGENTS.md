@@ -21,10 +21,11 @@
 
 ## 运行与验证
 
-- 本地服务：`python workflow_console\start_background.py`，健康检查 `http://127.0.0.1:8898/api/health`。
-- 云端后台：`python workflow_console\start_cloud_admin.py`，状态 `http://127.0.0.1:8897/api/cloud/status`。
+- 本机解释器统一用 `py`（Python 3.12）。PATH 上的 `python` 是 3.13、缺 PIL/webview，用它启动必报 `No module named 'PIL'`。
+- 本地服务：`py workflow_console\start_background.py`，健康检查 `http://127.0.0.1:8898/api/health`。
+- 云端后台：`py workflow_console\start_cloud_admin.py`，状态 `http://127.0.0.1:8897/api/cloud/status`。
 - 桌面端：`workbench_desktop_build\WorkFlowWorkbench.exe`。
-- 修改 Python 后至少做一次 `python -m py_compile` 或对应启动检查；修改桌面壳后重新打包 EXE。
+- 修改 Python 后至少做一次 `py -m py_compile` 或对应启动检查；修改桌面壳后重新打包 EXE。`py_compile` 只查语法，不替代启动检查。
 
 ## 数据与安全
 

@@ -10,6 +10,9 @@
 
 ## 启动
 
+> 本机解释器：一律用 `py`（Python 3.12，已装 PIL / webview / keyboard）。
+> PATH 上的 `python` 是另一套 Python 3.13，没有这些依赖，直接跑 `python start_background.py` 会因 `No module named 'PIL'` 起不来。
+
 双击：
 
 `启动工作流总控台.bat`
