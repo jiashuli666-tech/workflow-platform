@@ -30,7 +30,8 @@ py -3.12 tools/smoke_test.py            # 服务活着、前端与源码一致�
 - 保存 `.bat` 时显式选 **GBK / cp936**，换行用 **CRLF**
 - 或者干脆不在 `.bat` 里写中文注释，纯 ASCII 就没有这个问题
 - 启动 Python 时固定用 Python 3.12 的具体路径，别用裸 `python`（PATH 上可能是 WindowsApps 空壳，命中后静默失败）
-- `release_check.py` 的 `[9]` 会拦这类问题，但写的时候就避开更省事
+- 后台等待别用裸 `timeout`，Git Bash 的 PATH 里有个 GNU 版本参数不兼容；写 `%SystemRoot%\System32\timeout.exe`
+- `release_check.py` 的 `[9]` 会拦这类问题（UTF-8 中文、BOM、纯 LF、裸 `python`/`pythonw`），但写的时候就避开更省事
 
 ## 发版
 
