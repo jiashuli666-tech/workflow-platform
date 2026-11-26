@@ -23,6 +23,15 @@ py -3.12 tools/release_check.py check   # 语法、缺失模块、payload 漂移
 py -3.12 tools/smoke_test.py            # 服务活着、前端与源码一致、跑的是当前提交、鉴权拦截生效
 ```
 
+### `.bat` 一律 GBK + CRLF
+
+`2026-11-26` 出过两次事故：`.bat` 被编辑器存成 UTF-8，中文注释被 cmd 按 GBK 解析成乱码当命令执行，脚本在干正事之前就崩了，双击图标表现为「点了没反应」。桌面两个快捷方式都中过。
+
+- 保存 `.bat` 时显式选 **GBK / cp936**，换行用 **CRLF**
+- 或者干脆不在 `.bat` 里写中文注释，纯 ASCII 就没有这个问题
+- 启动 Python 时固定用 Python 3.12 的具体路径，别用裸 `python`（PATH 上可能是 WindowsApps 空壳，命中后静默失败）
+- `release_check.py` 的 `[9]` 会拦这类问题，但写的时候就避开更省事
+
 ## 发版
 
 不要手工一步步来，用脚本，它会卡关：
