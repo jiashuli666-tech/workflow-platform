@@ -50,6 +50,14 @@ PROTECTED_APIS = (
     "/api/pipeline/runs",
     "/api/account/me",
 )
+# 会真正动数据的写接口：未登录必须被拦下。
+# 这几个一旦漏拦，局域网里任何人都能跑流水线、跑外部工具，后果比读到数据严重得多。
+# 用明显无效的参数调用，即使真的漏拦了也只会报"流水线不存在"，不会启动任何任务。
+PROTECTED_WRITE_APIS = (
+    ("/api/pipeline/run", {"id": "__smoke_test_nonexistent__"}),
+    ("/api/pipeline/manual", {"id": "__smoke_test_nonexistent__", "stage": "split"}),
+    ("/api/pipeline/manual/executor", {"id": "__smoke_test_nonexistent__", "stage": "subtitle"}),
+)
 
 
 def enable_utf8_console() -> None:
@@ -202,6 +210,16 @@ def check_apis(client: Client, logged_in: bool, res: Result) -> dict:
         if isinstance(data, dict):
             payloads[path] = data
         res.add(f"GET {path}", True, f"{len(body)} 字节")
+
+    # 写接口：未登录必须被拦。这是最要紧的一条——读数据只是泄露，写接口是能真干活。
+    if not logged_in:
+        for path, payload in PROTECTED_WRITE_APIS:
+            status, body = client.post(path, payload)
+            res.add(
+                f"未登录 POST {path}",
+                status in (401, 403),
+                f"HTTP {status}" if status in (401, 403) else f"HTTP {status} —— 未登录能触发写操作",
+            )
     return payloads
 
 
