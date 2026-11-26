@@ -83,6 +83,19 @@ def now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def as_bool(value) -> bool:
+    """把接口传来的各种"真值"统一成 bool。
+
+    字符串 "false" 在 Python 里是真值，而 apply 会复制几 GB 草稿并写盘、
+    不可逆，所以这个参数必须在入口归一化，不能直接往下传。
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
 def normalize_api_path(parsed):
     if parsed.path in {"/api/v1", "/api/v1/"}:
         return parsed._replace(path="/api")
@@ -1614,6 +1627,12 @@ class Handler(SimpleHTTPRequestHandler):
                     )
                     if key in payload
                 }
+                # apply / in_place 会复制或改写剪映草稿，不可逆。
+                # 字符串 "false" 在 Python 里是真值，必须在入口归一化，
+                # 否则界面上关掉的开关也会触发写盘。
+                for flag in ("apply", "in_place"):
+                    if flag in options:
+                        options[flag] = as_bool(options[flag])
                 self.send_json(
                     pipeline.run_manual_stage(
                         payload.get("id", ""),

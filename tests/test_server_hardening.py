@@ -113,5 +113,37 @@ print("survived")
         self.assertIn("survived", out.stdout.decode("utf-8", "replace"))
 
 
+class BoolFlagTest(unittest.TestCase):
+    def test_as_bool_normalizes_strings(self) -> None:
+        """apply / in_place 这类不可逆开关，字符串 "false" 必须当 False。
+
+        Python 里 "false" 是真值。如果接口直接把它传给执行器，
+        界面上明明关掉的开关也会触发"复制草稿并写盘"。
+        """
+        code = (
+            "import json, server\n"
+            "cases = [True, False, 'true', 'false', '1', '0', '', None, 'yes', 'TRUE']\n"
+            "print(json.dumps([[str(c), server.as_bool(c)] for c in cases], ensure_ascii=False))\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run_in_console(code, Path(tmp) / "probe.log")
+        self.assertEqual(
+            out.returncode,
+            0,
+            "导入 server 失败:\n" + out.stderr.decode("utf-8", "replace"),
+        )
+        got = dict(json.loads(out.stdout.decode("utf-8")))
+        self.assertTrue(got["True"])
+        self.assertFalse(got["False"])
+        self.assertTrue(got["true"])
+        self.assertFalse(got["false"], "字符串 false 被当成了真值")
+        self.assertTrue(got["1"])
+        self.assertFalse(got["0"])
+        self.assertFalse(got[""])
+        self.assertFalse(got["None"])
+        self.assertTrue(got["yes"])
+        self.assertTrue(got["TRUE"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
