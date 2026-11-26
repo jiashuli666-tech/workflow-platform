@@ -211,11 +211,14 @@ def cmd_check() -> int:
     return 1 if fail else 0
 
 
-# exe -> 它对应的源码入口目录（改动这些目录就该重新打包）
+# exe -> 它真正打包进去的源码目录。只有这些目录变了，才需要重打这个 exe。
+# 桌面壳和安装器都会把整个 workflow_console 打进 payload，所以两者都要算。
+# 设备客户端是独立小工具，跟工作台前端、流水线毫无关系——以前不区分，
+# 前端改一行它也报"落后"，纯属噪音。
 ARTIFACTS = (
-    ("workbench_desktop_build", "WorkFlowWorkbench.exe", "workbench_desktop"),
-    ("workbench_desktop_build", "WorkFlowWorkbenchSetup.exe", "workbench_desktop"),
-    ("device_client_build", "WorkFlowDeviceClient.exe", "device_client"),
+    ("workbench_desktop_build", "WorkFlowWorkbench.exe", ("workbench_desktop", "workflow_console")),
+    ("workbench_desktop_build", "WorkFlowWorkbenchSetup.exe", ("workbench_desktop", "workflow_console")),
+    ("device_client_build", "WorkFlowDeviceClient.exe", ("device_client",)),
 )
 
 
@@ -259,28 +262,34 @@ def _age_text(seconds: float) -> str:
 
 
 def check_artifacts() -> list[str]:
-    """对比 exe 的构建时间和源码最新改动时间。
+    """逐个 exe 对比它的构建时间和它自己那部分源码的最新改动时间。
 
     只报告，不计入阻塞项：开发期天天如此，真要出包时 build 会重新打包。
     但只要落后，就说明「现在这个安装包装的不是最新代码」——这条以前没人查得出来。
+    按 exe 分开算，是为了不误报：改前端不该让设备客户端显示"落后"。
     """
     import time as _time
 
     lines: list[str] = []
-    # 业务代码和壳代码都算：安装包里两者都有，任何一个变了就该重打包
-    code_mtime, code_file = _newest_mtime(ROOT)
-    code_when = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(code_mtime)) if code_mtime else ""
 
-    for folder, exe_name, _src_dir in ARTIFACTS:
+    for folder, exe_name, src_dirs in ARTIFACTS:
         exe = ROOT / folder / exe_name
         if not exe.exists():
             lines.append(f"{exe_name}: 尚未构建（{folder} 下没有这个文件）")
             continue
+
+        code_mtime, code_file = 0.0, None
+        for src_dir in src_dirs:
+            mtime, path = _newest_mtime(ROOT / src_dir)
+            if mtime > code_mtime:
+                code_mtime, code_file = mtime, path
+
         exe_mtime = exe.stat().st_mtime
         built = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(exe_mtime))
         if code_mtime > exe_mtime + 60:
             gap = _age_text(code_mtime - exe_mtime)
             name = code_file.relative_to(ROOT) if code_file else "源码"
+            code_when = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(code_mtime))
             lines.append(
                 f"{exe_name}: 落后 {gap}（建于 {built}，之后 {name} 改到 {code_when}）"
                 f" —— 装这个包得不到最新代码"
