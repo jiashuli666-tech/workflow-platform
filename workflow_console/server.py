@@ -1602,9 +1602,16 @@ class Handler(SimpleHTTPRequestHandler):
             # 执行成功也不会自动标记完成，要人看过报告后走 /api/pipeline/manual。
             try:
                 payload = self.read_json_body()
+                # 白名单：只有这些键会转给执行器，其余一律丢掉。
+                # 注意 output 不在里面 —— 那是「往任意路径写文件」，
+                # 不能由界面直接触发；要落盘请走执行器自己的默认位置。
                 options = {
                     key: payload[key]
-                    for key in ("srt", "action", "draft", "plan", "drafts", "grep", "max_chars", "reset")
+                    for key in (
+                        "srt", "action", "draft", "drafts", "plan", "grep",
+                        "max_chars", "reset", "only", "apply", "in_place",
+                        "target", "min", "max", "hard_max",
+                    )
                     if key in payload
                 }
                 self.send_json(
