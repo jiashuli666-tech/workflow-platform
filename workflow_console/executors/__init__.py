@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from .base import RunContext, fail, ok, run_tool
+from .base import RunContext, fail, ok, run_tool, write_file_safely
 
 # stage_id -> (中文名, 执行函数)
 _REGISTRY: dict[str, tuple[str, Callable[[RunContext], dict]]] = {}
@@ -60,4 +60,7 @@ from . import bgm as _bgm  # noqa: E402,F401
 from . import delivery_pack as _delivery_pack  # noqa: E402,F401
 from . import release as _release  # noqa: E402,F401
 
-__all__ = ["register", "has", "stages", "run", "RunContext", "ok", "fail", "run_tool"]
+__all__ = [
+    "register", "has", "stages", "run", "RunContext",
+    "ok", "fail", "run_tool", "write_file_safely",
+]

@@ -13,6 +13,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -44,6 +46,43 @@ def ok(**payload) -> dict:
 
 def fail(error: str, **payload) -> dict:
     return {"ok": False, "error": error, **payload}
+
+
+def write_file_safely(target: Path, data: bytes) -> Path | None:
+    """原子写文件；目标已存在时先备份。
+
+    为什么不直接 write_text：
+    执行器的输出路径将来会由界面上传进来，一旦路径指错，普通写入会把
+    原来的文件直接覆盖掉，没有任何退路。这里先写临时文件再 os.replace，
+    保证要么完整写成、要么原文件不动；重复执行时也不会丢上一版。
+
+    返回备份文件路径；目标原本不存在则返回 None。
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    backup: Path | None = None
+    if target.exists():
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        backup = target.with_name(f"{target.name}.{stamp}.bak")
+        counter = 1
+        while backup.exists():
+            backup = target.with_name(f"{target.name}.{stamp}_{counter}.bak")
+            counter += 1
+        backup.write_bytes(target.read_bytes())
+
+    descriptor, temp_name = tempfile.mkstemp(
+        dir=str(target.parent), prefix=".executor_", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, target)
+    finally:
+        if os.path.exists(temp_name):
+            os.remove(temp_name)
+    return backup
 
 
 def run_tool(

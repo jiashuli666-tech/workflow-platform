@@ -20,7 +20,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import register
-from .base import RunContext, fail, ok
+from .base import RunContext, fail, ok, write_file_safely
 
 PROJECTS_FILE = Path(__file__).resolve().parent.parent / "projects.json"
 
@@ -195,9 +195,11 @@ def run(ctx: RunContext) -> dict:
     output = ctx.options.get("output")
     if output:
         target = Path(output)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        payload = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+        backup = write_file_safely(target, payload)
         manifest["written_to"] = str(target)
+        if backup:
+            manifest["backup"] = str(backup)
 
     ready = bool(finals) and gap <= 0
     if not finals:

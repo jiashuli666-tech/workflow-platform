@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import register
-from .base import RunContext, fail, ok
+from .base import RunContext, fail, ok, write_file_safely
 from .delivery_pack import (
     IMAGE,
     SUBTITLE,
@@ -121,9 +121,11 @@ def run(ctx: RunContext) -> dict:
     output = ctx.options.get("output")
     if output:
         target = Path(output)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
+        payload = json.dumps(index, ensure_ascii=False, indent=2).encode("utf-8")
+        backup = write_file_safely(target, payload)
         index["written_to"] = str(target)
+        if backup:
+            index["backup"] = str(backup)
 
     return ok(
         stage="release",
