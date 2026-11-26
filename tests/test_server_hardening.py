@@ -1,0 +1,117 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""服务端健壮性测试：日志轮转 + 客户端断连不记错误。
+
+背景
+----
+1. 日志原来用无上限的 FileHandler，跑了 5 天就到 12.7MB / 7.2 万行，
+   排查问题时翻不动，也没法按时间段回看。
+2. 浏览器刷新 / 关页面 / 切网络时，send_json 写回包会抛 WinError 10053，
+   被当成服务端故障记整段 traceback，把真错误淹掉。
+
+这里守两件事：
+  1. 日志 handler 必须按大小轮转，且有保留上限；
+  2. 客户端中途断开时，send_json 不能把异常抛出去。
+
+运行：
+
+    py -3.12 -m unittest discover -s tests -v
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CONSOLE = REPO_ROOT / "workflow_console"
+
+MAX_LOG_BYTES = 8 * 1024 * 1024
+BACKUP_COUNT = 5
+
+
+def run_in_console(code: str, log_file: Path) -> subprocess.CompletedProcess:
+    """在 workflow_console 里跑一段代码。
+
+    所有测试都走子进程：server 是模块级单例，导入时就把日志 handler 建好了，
+    同进程里改环境变量测不出真实行为，也会污染本机真实日志。
+    """
+    env = dict(os.environ)
+    env.pop("PYTHONPATH", None)
+    env["WORKFLOW_LOG_FILE"] = str(log_file)
+    env["PYTHONIOENCODING"] = "utf-8"
+    return subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(CONSOLE),
+        env=env,
+        capture_output=True,
+        timeout=120,
+    )
+
+
+class LogRotationTest(unittest.TestCase):
+    def test_log_handler_rotates(self) -> None:
+        """handler 必须是 RotatingFileHandler，并且配了字节上限和保留份数。"""
+        code = (
+            "import json, logging, server\n"
+            "hs = logging.getLogger('workflow_console').handlers\n"
+            "print(json.dumps({\n"
+            "  'types': [type(h).__name__ for h in hs],\n"
+            "  'maxBytes': [getattr(h, 'maxBytes', 0) for h in hs],\n"
+            "  'backupCount': [getattr(h, 'backupCount', 0) for h in hs],\n"
+            "}))\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run_in_console(code, Path(tmp) / "probe.log")
+            self.assertEqual(
+                out.returncode,
+                0,
+                "导入 server 失败:\n" + out.stderr.decode("utf-8", "replace"),
+            )
+            info = json.loads(out.stdout.decode("utf-8"))
+
+        self.assertIn(
+            "RotatingFileHandler",
+            info["types"],
+            f"日志 handler 没有轮转，长时间运行会无限增长: {info['types']}",
+        )
+        idx = info["types"].index("RotatingFileHandler")
+        self.assertEqual(info["maxBytes"][idx], MAX_LOG_BYTES)
+        self.assertEqual(info["backupCount"][idx], BACKUP_COUNT)
+
+
+class DisconnectNoiseTest(unittest.TestCase):
+    def test_send_json_swallows_connection_abort(self) -> None:
+        """客户端断开（WinError 10053）时 send_json 必须安静返回。"""
+        code = r'''
+import server
+
+class _DeadSocket:
+    def write(self, _body):
+        raise ConnectionAbortedError(10053, "An established connection was aborted")
+
+h = object.__new__(server.Handler)
+h.wfile = _DeadSocket()
+h.send_response = lambda *a, **k: None
+h.send_header = lambda *a, **k: None
+h.end_headers = lambda: None
+server.Handler.send_json(h, {"ok": True})
+print("survived")
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run_in_console(code, Path(tmp) / "probe.log")
+        self.assertEqual(
+            out.returncode,
+            0,
+            "send_json 把客户端断连当异常抛了出去:\n"
+            + out.stderr.decode("utf-8", "replace"),
+        )
+        self.assertIn("survived", out.stdout.decode("utf-8", "replace"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

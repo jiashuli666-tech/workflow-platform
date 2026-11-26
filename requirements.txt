@@ -1,10 +1,15 @@
 # WorkFlow 工作台 · 运行与构建依赖
-# 安装：python -m pip install -r requirements.txt
+# 安装（必须指定 3.12，别用裸 python，PATH 上的 python 可能是 WindowsApps 空壳）：
+#   py -3.12 -m pip install -r requirements.txt
 # 说明：工作台本身只用标准库；下面是桌面壳、图片处理和语音相关功能需要的第三方包。
+# 版本号取自本机 Python 3.12.10 实际安装环境（2026-11-26 实测）。
 
 # 桌面壳（workbench_desktop/desktop_shell.py）
 pywebview==6.2.1
 keyboard==0.13.5
+# pywebview 在 Windows 走 EdgeChromium + .NET，这两个是它的运行时依赖，必须显式装上
+pythonnet==3.0.3
+pywin32==312
 
 # 图片处理（资产、分镜、预览图）
 pillow==13.0.0

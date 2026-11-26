@@ -60,7 +60,16 @@ logger = logging.getLogger("workflow_console")
 if not logger.handlers:
     logger.setLevel(logging.INFO)
     config.LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    file_handler = logging.FileHandler(config.LOG_PATH, encoding="utf-8")
+    # 按大小轮转：单文件封顶 8MB，保留 5 份，日志总量不超过 48MB。
+    # 之前是无上限的 FileHandler，跑了 5 天就到 12.7MB / 7.2 万行，排查问题时翻不动。
+    from logging.handlers import RotatingFileHandler
+
+    file_handler = RotatingFileHandler(
+        config.LOG_PATH,
+        maxBytes=8 * 1024 * 1024,
+        backupCount=5,
+        encoding="utf-8",
+    )
     file_handler.setFormatter(
         logging.Formatter("%(asctime)s %(levelname)s %(message)s")
     )
@@ -307,14 +316,19 @@ class Handler(SimpleHTTPRequestHandler):
         headers: dict | None = None,
     ) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(body)))
-        for key, value in (headers or {}).items():
-            self.send_header(key, value)
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(body)
+        except ConnectionError:
+            # 浏览器关页面、刷新、切网络时写失败（WinError 10053/10054）是常态，
+            # 不是服务端故障。之前会冒到上层记整段 traceback，把真错误淹掉。
+            pass
 
     def session_token(self, parsed=None) -> str:
         token = str(self.headers.get("X-Session-Token", "") or "").strip()
