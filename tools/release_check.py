@@ -385,6 +385,36 @@ def cmd_sync() -> int:
             p.unlink()
             removed += 1
 
+    # 清掉源码里已经不存在的文件。只删垃圾是不够的：源码删掉某个模块或脚本后，
+    # payload 里那份会一直留着，跟着打进安装包——装出来的东西跟源码对不上，
+    # 而且像废弃的 UTF-8 .bat 这种残留还会误导人。运行期状态和本机专属配置除外。
+    keep = set()
+    for p in SRC.rglob("*"):
+        if p.is_dir() or "__pycache__" in p.parts:
+            continue
+        r = p.relative_to(SRC)
+        if skip_rel(r):
+            continue
+        keep.add(r)
+
+    orphans = 0
+    for p in list(PAYLOAD.rglob("*")):
+        if not p.is_file():
+            continue
+        r = p.relative_to(PAYLOAD)
+        if r in keep:
+            continue
+        if r.parts and r.parts[0] == RUNTIME_DIR:
+            continue
+        if p.name in TARGET_SPECIFIC or p.name in RUNTIME_KEEP:
+            continue
+        if ignored(p.name):
+            continue
+        p.unlink()
+        orphans += 1
+    if orphans:
+        print(f"清理源码已删除的残留文件：{orphans} 个")
+
     print(f"同步完成：新增 {added}，更新 {updated}，清理垃圾 {removed}")
     probs = local_module_problems(PAYLOAD)
     if probs:
