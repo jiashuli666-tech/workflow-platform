@@ -115,11 +115,38 @@ def window_color_stats(hwnd: int) -> tuple[float, int, int] | None:
         user32.ReleaseDC(hwnd, hdc)
 
 
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """整棵进程树一起杀。
+
+    PyInstaller 打的 onefile exe 是「引导进程 + 真正的应用进程」两层，
+    proc.terminate() 只杀掉外层引导进程，里面的应用进程会留下来继续运行。
+    后果不只是占内存：它还锁着 exe 文件，紧接着再打包会直接失败（实测踩到）。
+    """
+    if proc.poll() is None:
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+                timeout=15,
+            )
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=10)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
 def main() -> int:
     enable_utf8_console()
     ap = argparse.ArgumentParser(description="启动 exe 验证界面能否正常显示")
     ap.add_argument("--exe", default=str(DEFAULT_EXE))
-    ap.add_argument("--title", default="WorkFlow", help="窗口标题关键字")
+    # 标题必须足够具体：写 "WorkFlow" 会同时匹配到「WorkFlow 设备客户端」等其它窗口，
+    # 结果可能验的是别人那个窗口，等于白验（实测踩到过）
+    ap.add_argument("--title", default="WorkFlow 工作台", help="窗口标题关键字")
     ap.add_argument("--wait", type=float, default=20.0, help="最多等几秒让窗口渲染出来")
     ap.add_argument("--keep", action="store_true", help="验完不关窗口（自己看）")
     args = ap.parse_args()
@@ -132,6 +159,9 @@ def main() -> int:
         return 1
 
     print(f"启动 {exe.name} …")
+    # 先记下验证前就已经开着的同名窗口。老板可能正开着工作台，
+    # 不排除掉就会抓到他那一个，验证变成「验了个早就在跑的窗口」。
+    before = {h for h, _ in find_windows(args.title)}
     proc = subprocess.Popen([str(exe)])
     hwnd = 0
     try:
@@ -140,17 +170,16 @@ def main() -> int:
             if proc.poll() is not None:
                 print(f"失败：进程启动后直接退出了（退出码 {proc.returncode}）")
                 return 1
-            wins = find_windows(args.title)
-            if wins:
-                hwnd = wins[0][0]
+            fresh = [w for w in find_windows(args.title) if w[0] not in before]
+            if fresh:
+                hwnd, title = fresh[0]
                 break
             time.sleep(0.5)
 
         if not hwnd:
-            print(f"失败：等了 {args.wait:.0f} 秒没出现标题含「{args.title}」的窗口")
+            print(f"失败：等了 {args.wait:.0f} 秒没出现标题含「{args.title}」的新窗口")
             return 1
 
-        title = find_windows(args.title)[0][1]
         print(f"窗口已出现：{title}")
 
         # 给它一点时间把页面画完，然后连续测几次，取最好的一次
@@ -179,14 +208,7 @@ def main() -> int:
         return 0
     finally:
         if not args.keep:
-            try:
-                proc.terminate()
-                proc.wait(timeout=8)
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
+            _kill_tree(proc)
             print("已关闭测试窗口")
 
 
