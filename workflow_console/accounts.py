@@ -749,6 +749,26 @@ def reset_login_failures() -> None:
         _LOGIN_FAILURES.clear()
 
 
+def clear_login_failures_for(username: str, source: str = "") -> None:
+    """清掉某个账号的失败记录。
+
+    `source` 为空时清掉这个账号在所有来源上的记录——改密、被管理员重置密码、
+    被移除时都该这样，否则用户密码已经改对了，却还要把最后一轮锁等满。
+    """
+    normalized = str(username or "").strip().lower()
+    if not normalized:
+        return
+    with _LOCK:
+        if source:
+            _LOGIN_FAILURES.pop(
+                _login_failure_key(normalized, str(source).strip().lower()), None
+            )
+            return
+        prefix = normalized + "|"
+        for key in [k for k in _LOGIN_FAILURES if k.startswith(prefix)]:
+            _LOGIN_FAILURES.pop(key, None)
+
+
 def login(
     username: str,
     password: str,
@@ -1018,6 +1038,7 @@ def change_password(
         target["password_sealed"] = _dpapi_protect(new_password)
         target["updated_at"] = _now()
         _save_store(store)
+        clear_login_failures_for(str(target.get("username") or ""))
         return {"ok": True, "user": _public_user(target, phone_full=True)}
 
 
@@ -1366,6 +1387,7 @@ def remove_member(token: str, user_id: str) -> dict:
         for token_value in tokens:
             _SESSIONS.pop(token_value, None)
         _PRESENCE.pop(str(user_id), None)
+        clear_login_failures_for(str(target.get("username") or ""))
         _save_store(store)
         _save_sessions()
         _record_activity(
@@ -1411,6 +1433,7 @@ def reset_member_password(
         target["password_sealed"] = _dpapi_protect(password)
         target["updated_at"] = _now()
         _save_store(store)
+        clear_login_failures_for(str(target.get("username") or ""))
         _record_activity(
             actor,
             "member_password_reset",

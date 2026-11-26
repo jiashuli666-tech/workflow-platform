@@ -132,6 +132,20 @@ elif scenario == "unknown_user_failures_count":
         "valid_real": brief(accounts.login("nobody", "whatever", None, "10.3.0.8")),
     }
 
+elif scenario == "reset_password_unlocks":
+    # 管理员重置密码后，这个账号应立刻能登录，不用把锁等满
+    owner_token = accounts._new_session(
+        next(u for u in store["users"] if u["id"] == "u_own"), store, None
+    )["token"]
+    for _ in range(accounts.LOGIN_MAX_FAILURES):
+        accounts.login("alice", "wrong", None, "10.4.0.11")
+    locked = brief(accounts.login("alice", GOOD, None, "10.4.0.11"))
+    reset = accounts.reset_member_password(owner_token, "u_ed", "brand-new-pass-2")
+    after = brief(accounts.login("alice", "brand-new-pass-2", None, "10.4.0.11"))
+    out = {"locked": locked, "reset": {"ok": reset.get("ok"),
+                                       "error": reset.get("error")},
+           "after": after}
+
 else:
     raise SystemExit("unknown scenario: " + scenario)
 
@@ -225,6 +239,22 @@ class LoginThrottleTest(unittest.TestCase):
         """不存在的用户名也要计数并锁定，避免用来探测账号是否存在。"""
         item = run_scenario("unknown_user_failures_count")
         self.assertTrue(item["after"]["locked"], "不存在用户名被暴力猜时没有锁定")
+        self.assertTrue(
+            item["valid_real"]["locked"],
+            "锁定开始后，不存在的用户名还能继续尝试，等于没锁",
+        )
+
+    def test_reset_password_unlocks_immediately(self) -> None:
+        """管理员重置密码后应该立刻能登录，不能让人干等 5 分钟。"""
+        item = run_scenario("reset_password_unlocks")
+        self.assertTrue(item["locked"]["locked"], "前置条件没成立：账号没被锁")
+        self.assertTrue(
+            item["reset"]["ok"], "所有者重置成员密码失败：%r" % (item["reset"],)
+        )
+        self.assertTrue(
+            item["after"]["ok"],
+            "密码已重置，账号却还被登录锁挡着：%r" % (item["after"],),
+        )
 
 
 if __name__ == "__main__":
