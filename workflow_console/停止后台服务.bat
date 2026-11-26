@@ -1,3 +1,3 @@
 @echo off
-powershell -NoProfile -Command "$p=(Get-NetTCPConnection -LocalPort 8898 -State Listen -ErrorAction SilentlyContinue).OwningProcess; if($p){ Stop-Process -Id $p -Force; Write-Output 'å·²åœæ­¢å·¥ä½œæµæ€»æ§å°åå°æœåŠ¡' } else { Write-Output 'åå°æœåŠ¡æœªè¿è¡Œ' }"
+powershell -NoProfile -Command "$p=(Get-NetTCPConnection -LocalPort 8898 -State Listen -ErrorAction SilentlyContinue).OwningProcess; if($p){ Stop-Process -Id $p -Force; Write-Output 'ÒÑÍ£Ö¹¹¤×÷Á÷×Ü¿ØÌ¨ºóÌ¨·şÎñ' } else { Write-Output 'ºóÌ¨·şÎñÎ´ÔËĞĞ' }"
 pause

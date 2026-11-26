@@ -12,12 +12,12 @@ for /f "delims=" %%i in ('where pythonw 2^>nul') do (
   if not defined PYTHONW set "PYTHONW=%%i"
 )
 if not defined PYTHONW (
-  echo æ²¡æœ‰æ‰¾åˆ° pythonwï¼Œæ”¹ç”¨ python å‰å°å¯åŠ¨ã€‚
+  echo Ã»ÓÐÕÒµ½ pythonw£¬¸ÄÓÃ python Ç°Ì¨Æô¶¯¡£
   python start_background.py
   pause
   exit /b
 )
 
 start "" /b "%PYTHONW%" start_background.py
-echo äº‘ç«¯ååŒåŽå°å·²å¯åŠ¨ã€‚
+echo ÔÆ¶ËÐ­Í¬ºóÌ¨ÒÑÆô¶¯¡£
 timeout /t 2 >nul

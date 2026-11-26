@@ -8,16 +8,16 @@ set "WORKFLOW_REQUIRE_AUTH=1"
 set "WORKFLOW_PUBLIC_URL="
 
 echo ==========================================
-echo   工作台 · 云端协同（局域网模式）
+echo   ����̨ �� �ƶ�Эͬ��������ģʽ��
 echo ==========================================
-echo 登录保护：已开启
-echo 端口：8898
+echo ��¼�������ѿ���
+echo �˿ڣ�8898
 echo.
-echo 如果提示端口被占用，请先运行「停止后台服务.bat」，
-echo 等当前任务结束后再启动本脚本。
+echo �����ʾ�˿ڱ�ռ�ã��������С�ֹͣ��̨����.bat����
+echo �ȵ�ǰ������������������ű���
 echo.
 
 python server.py --host 0.0.0.0 --port 8898 --no-browser
 echo.
-echo 服务已退出。
+echo �������˳���
 pause

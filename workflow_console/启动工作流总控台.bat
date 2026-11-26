@@ -5,19 +5,19 @@ cd /d "%~dp0"
 set "PORT=8898"
 set "URL=http://127.0.0.1:%PORT%/"
 
-rem æŽ¢æµ‹ pythonw.exeï¼šçŽ¯å¢ƒå˜é‡ WORKFLOW_PYTHON â†’ åŒç›®å½• â†’ PATH â†’ æœ¬æœº Python312 å›žé€€
+rem Ì½²â pythonw.exe£º»·¾³±äÁ¿ WORKFLOW_PYTHON ¡ú Í¬Ä¿Â¼ ¡ú PATH ¡ú ±¾»ú Python312 »ØÍË
 set "PYW="
 if defined WORKFLOW_PYTHON if exist "%WORKFLOW_PYTHON%" set "PYW=%WORKFLOW_PYTHON%"
 if not defined PYW if exist "%~dp0pythonw.exe" set "PYW=%~dp0pythonw.exe"
 if not defined PYW if exist "%~dp0python.exe" set "PYW=%~dp0python.exe"
-rem å…ˆè®¤æœ¬æœº Python312 çš„å…·ä½“è·¯å¾„ï¼šPATH ä¸Šçš„ pythonw å¸¸æ˜¯ WindowsApps ç©ºå£³ï¼Œ
-rem å‘½ä¸­å®ƒä¸ä¼šæŠ¥é”™ï¼Œåªä¼šé™é»˜å¯åŠ¨å¤±è´¥ï¼Œç”¨æˆ·çœ‹åˆ°çš„å°±æ˜¯"ç‚¹äº†å›¾æ ‡æ‰“ä¸å¼€"ã€‚
+rem ÏÈÈÏ±¾»ú Python312 µÄ¾ßÌåÂ·¾¶£ºPATH ÉÏµÄ pythonw ³£ÊÇ WindowsApps ¿Õ¿Ç£¬
+rem ÃüÖÐËü²»»á±¨´í£¬Ö»»á¾²Ä¬Æô¶¯Ê§°Ü£¬ÓÃ»§¿´µ½µÄ¾ÍÊÇ"µãÁËÍ¼±ê´ò²»¿ª"¡£
 if not defined PYW if exist "%LOCALAPPDATA%\Programs\Python\Python312\pythonw.exe" set "PYW=%LOCALAPPDATA%\Programs\Python\Python312\pythonw.exe"
 if not defined PYW for /f "delims=" %%i in ('where pythonw 2^>nul') do if not defined PYW set "PYW=%%i"
 if not defined PYW for /f "delims=" %%i in ('where python 2^>nul') do if not defined PYW set "PYW=%%i"
 if not defined PYW (
-    echo [é”™è¯¯] æ²¡æœ‰æ‰¾åˆ° Pythonã€‚è¯·å®‰è£… Python 3.10+ å¹¶å‹¾é€‰ Add Python to PATHï¼Œ
-    echo        æˆ–è®¾ç½®çŽ¯å¢ƒå˜é‡ WORKFLOW_PYTHON æŒ‡å‘ pythonw.exeã€‚
+    echo [´íÎó] Ã»ÓÐÕÒµ½ Python¡£Çë°²×° Python 3.10+ ²¢¹´Ñ¡ Add Python to PATH£¬
+    echo        »òÉèÖÃ»·¾³±äÁ¿ WORKFLOW_PYTHON Ö¸Ïò pythonw.exe¡£
     pause
     exit /b 1
 )

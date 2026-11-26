@@ -1,5 +1,5 @@
 @echo off
 cd /d "%~dp0"
-echo è°ƒè¯•æ¨¡å¼ï¼šä¿ç•™æŽ§åˆ¶å°çª—å£ï¼ŒCtrl+C é€€å‡º
+echo µ÷ÊÔÄ£Ê½£º±£Áô¿ØÖÆÌ¨´°¿Ú£¬Ctrl+C ÍË³ö
 python server.py --port 8898
 pause

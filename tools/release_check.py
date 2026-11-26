@@ -207,8 +207,60 @@ def cmd_check() -> int:
         for line in stale:
             print(f"    {line}")
 
+    print("\n[9] 批处理文件编码（必须是 GBK，否则双击没反应）")
+    bad_bat = check_bat_encoding()
+    if not bad_bat:
+        print("    OK")
+    else:
+        for line in bad_bat:
+            print(f"    {line}")
+        fail += len(bad_bat)
+
     print(f"\n=== 共 {fail} 个阻塞项 ===")
     return 1 if fail else 0
+
+
+# 中文 Windows 的 cmd 按 GBK(cp936) 解析批处理。UTF-8 的中文注释会被当成乱码命令执行，
+# 脚本在干正事之前就崩了，现象就是「双击图标没反应」——已经踩过一次。
+# 这里把它变成阻塞项：谁再存成 UTF-8，发版直接卡住。
+BAT_DIRS = ("workflow_console", "device_client", "workbench_desktop", "shared")
+BAT_SKIP = {"__pycache__", "payload", "archives", "build", "dist"}
+
+
+def check_bat_encoding() -> list[str]:
+    problems: list[str] = []
+    for folder in BAT_DIRS:
+        base = ROOT / folder
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*"):
+            if path.suffix.lower() not in {".bat", ".cmd"} or not path.is_file():
+                continue
+            if any(part in BAT_SKIP for part in path.parts):
+                continue
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            rel = path.relative_to(ROOT)
+            if raw.startswith(b"\xef\xbb\xbf"):
+                problems.append(f"{rel}: 带 UTF-8 BOM，cmd 会把 BOM 当命令，必崩")
+                continue
+            try:
+                raw.decode("ascii")
+                continue  # 纯英文，安全
+            except UnicodeDecodeError:
+                pass
+            try:
+                raw.decode("utf-8")
+            except UnicodeDecodeError:
+                continue  # 不是合法 UTF-8，那就是 GBK 或其它，放行
+            # 是合法 UTF-8 且有中文 → 危险
+            if any("\u4e00" <= ch <= "\u9fff" for ch in raw.decode("utf-8")):
+                problems.append(f"{rel}: UTF-8 中文，cmd 按 GBK 解析会崩（存成 GBK/cp936）")
+            if b"\r\n" not in raw:
+                problems.append(f"{rel}: 只有 LF 换行，cmd 的 if(...) 块会解析错（改 CRLF）")
+    return problems
 
 
 # exe -> 它真正打包进去的源码目录。只有这些目录变了，才需要重打这个 exe。
