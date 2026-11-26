@@ -39,7 +39,17 @@ py -3.12 tools/smoke_test.py            # 服务活着、前端与源码一致�
 
 ```powershell
 py -3.12 tools/release_flow.py verify    # sync → check → 重启 → 冒烟，日常验证用
-py -3.12 tools/release_flow.py release   # 上面四步 + 打包 EXE 和安装器
+py -3.12 tools/release_flow.py release   # 上面四步 + 打包 EXE 和安装器 + 启动 exe 验证界面
+```
+
+`release` 最后会真的启动一次打好的 exe，确认窗口能打开、页面有内容，然后自动关掉（约 15 秒）。
+这一步专门防「代码全绿但双击打不开」——今晚踩过太多次。不想弹窗就加 `--no-gui`。
+
+单独验 exe 也可以：
+
+```powershell
+py -3.12 tools/verify_exe.py            # 启动桌面壳，判断界面有没有渲染出来
+py -3.12 tools/verify_exe.py --keep     # 验完不关，自己看一眼
 ```
 
 为什么必须用脚本：安装包 payload 是手工复制进源码目录的，而且在 `.gitignore` 里，

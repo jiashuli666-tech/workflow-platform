@@ -13,14 +13,16 @@
     3. restart 重启 8898，让服务跑上新代码
     4. smoke   冒烟测试：服务活着、前端与源码一致、跑的是当前提交、鉴权拦截生效
     5. build   打包 EXE + 安装器 + 刷新更新清单
+    6. gui     真的启动打好的 exe，确认界面渲染出来了（release 才跑）
 
 用法：
 
     py -3.12 tools/release_flow.py verify     # 1~4，只验证不打包（日常用这个）
-    py -3.12 tools/release_flow.py release    # 1~5，完整出包
+    py -3.12 tools/release_flow.py release    # 1~6，完整出包
     py -3.12 tools/release_flow.py check      # 只跑第 2 步
 
     --no-restart   跳过重启（服务不想被打断时用，但 smoke 会提示版本不一致）
+    --no-gui       打包后不启动 exe 验证界面
     --base URL     smoke 用的服务地址
 
 注意：restart 会短暂中断正在使用工作台的人。脚本会在停之前检查有没有在跑的流水线任务，
@@ -103,7 +105,7 @@ def busy_runs(base: str) -> list[str]:
 
 
 def step_sync() -> bool:
-    step("1/5 同步源码到安装包 payload")
+    step("1 同步源码到安装包 payload")
     import release_check
 
     rc = release_check.cmd_sync()
@@ -115,7 +117,7 @@ def step_sync() -> bool:
 
 
 def step_check() -> bool:
-    step("2/5 发布体检（必须 0 阻塞）")
+    step("2 发布体检（必须 0 阻塞）")
     import release_check
 
     rc = release_check.cmd_check()
@@ -127,7 +129,7 @@ def step_check() -> bool:
 
 
 def step_restart(base: str) -> bool:
-    step("3/5 重启 8898 服务")
+    step("3 重启 8898 服务")
     running = busy_runs(base)
     if running:
         bad("检测到可能有任务在跑，为安全起见不重启。最近日志：")
@@ -191,7 +193,7 @@ def listening_pid() -> int | None:
 
 
 def step_smoke(base: str) -> bool:
-    step("4/5 冒烟测试")
+    step("4 冒烟测试")
     rc = subprocess.run(
         [sys.executable, str(TOOLS / "smoke_test.py"), "--base", base],
         cwd=str(ROOT),
@@ -204,7 +206,7 @@ def step_smoke(base: str) -> bool:
 
 
 def step_build() -> bool:
-    step("5/5 打包 EXE + 安装器")
+    step("5 打包 EXE + 安装器")
     import release_check
 
     rc = release_check.cmd_build()
@@ -215,12 +217,39 @@ def step_build() -> bool:
     return True
 
 
+def step_gui() -> bool:
+    """打完包真的启动一次，确认界面能打开。
+
+    这一步是今晚最缺的：语法、测试、接口全绿，但 exe 双击可能根本打不开。
+    只有真的启动它、看到窗口里有内容，才算数。会短暂弹出窗口，验完自动关。
+    两个 exe 都要验——设备客户端是给别人电脑用的，坏了在老板这台看不出来。
+    """
+    step("6/6 启动打好的 exe 验证界面（会弹出窗口，每个约 15 秒后自动关闭）")
+    targets = (
+        ("workbench_desktop_build/WorkFlowWorkbench.exe", "WorkFlow"),
+        ("device_client_build/WorkFlowDeviceClient.exe", "设备客户端"),
+    )
+    for exe, title in targets:
+        print(f"\n>>> {Path(exe).name}")
+        rc = subprocess.run(
+            [sys.executable, str(TOOLS / "verify_exe.py"),
+             "--exe", exe, "--title", title],
+            cwd=str(ROOT),
+        ).returncode
+        if rc != 0:
+            bad(f"{Path(exe).name} 打不开或界面没渲染，不要发布")
+            return False
+    ok()
+    return True
+
+
 def main() -> int:
     enable_utf8_console()
     ap = argparse.ArgumentParser(description="WorkFlow 发版流程")
     ap.add_argument("cmd", choices=["check", "verify", "release"])
     ap.add_argument("--base", default=DEFAULT_BASE)
     ap.add_argument("--no-restart", action="store_true", help="跳过重启服务")
+    ap.add_argument("--no-gui", action="store_true", help="打包后不启动 exe 验证界面")
     args = ap.parse_args()
 
     started = time.time()
@@ -241,6 +270,10 @@ def main() -> int:
         return 1
     if args.cmd == "release":
         if not step_build():
+            return 1
+        if args.no_gui:
+            print("\n    已跳过界面验证（--no-gui）")
+        elif not step_gui():
             return 1
 
     print(f"\n{'=' * 60}")
