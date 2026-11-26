@@ -88,11 +88,14 @@ def run(ctx: RunContext) -> dict:
     if not projects:
         return fail("读不到 projects.json，没法建索引")
 
-    # 指定了剧名就只索引那一部，否则全量
-    if ctx.drama:
-        one = _find_project(ctx.drama)
+    # 默认全量索引 —— 这个工序的价值就是「哪几部能发」。
+    # 不能用 ctx.drama：界面调过来时会带上当前项目的剧名，
+    # 那样永远只能看到一部，总览就没了。要单看一部请显式传 options.drama。
+    wanted = ctx.options.get("drama")
+    if wanted:
+        one = _find_project(str(wanted))
         if not one:
-            return fail(f"在 projects.json 里找不到《{ctx.drama}》")
+            return fail(f"在 projects.json 里找不到《{wanted}》")
         projects = [one]
 
     rows = []
