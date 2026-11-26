@@ -969,7 +969,9 @@ def create_invite(
         manager_error = _require_manager(actor)
         if manager_error:
             return {"ok": False, "error": manager_error}
-        normalized_role = "viewer"
+        # 邀请码角色必须跟随创建时的选择。这里原来写死 "viewer"，
+        # 导致选了「编辑」发出去的邀请函仍然是只读。
+        normalized_role = _normalize_role(role, "editor")
         hours = max(1, min(int(expires_hours or 72), 168))
         uses = max(1, min(int(max_uses or 1), 20))
         code = (
@@ -1038,11 +1040,14 @@ def join_with_invite(
             return {"ok": False, "error": "用户名已被使用"}
         owner = _owner(store)
         team_name = (owner or {}).get("team_name") or "我的工作台"
+        # 新人按邀请码上写明的角色入组。原来写死 "viewer"，
+        # 编辑邀请码进来的人也只能读，和邀请函承诺的权限对不上。
+        invited_role = _normalize_role(invite.get("role"), "viewer")
         user = _new_user_record(
             str(username).strip(),
             display_name,
             password,
-            "viewer",
+            invited_role,
             team_name,
         )
         store.setdefault("users", []).append(user)
@@ -1053,7 +1058,7 @@ def join_with_invite(
         _record_activity(
             user,
             "member_joined",
-            f"以只读身份加入了 {team_name}",
+            f"以{ROLE_LABELS.get(invited_role, '成员')}身份加入了 {team_name}",
         )
         _publish("team", _team_snapshot(store))
         return {
