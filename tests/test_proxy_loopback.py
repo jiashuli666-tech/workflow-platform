@@ -148,6 +148,7 @@ elif scenario == "login_throttle_direct_loopback":
     out = {
         "source": source,
         "any_locked": any(item.get("locked") for item in results),
+        "bind_is_loopback": accounts.BIND_IS_LOOPBACK,
     }
 
 elif scenario == "tunnel_without_forward_headers":
@@ -281,6 +282,36 @@ class ProxySourceTest(unittest.TestCase):
         finally:
             accounts.TRUST_LOOPBACK = original
 
+    def test_forwarded_host_cannot_impersonate_localhost(self) -> None:
+        """X-Forwarded-Host 可被客户端伪造，不能当作「这是本机」的证据。
+
+        只有它是 HTTP/1.1 里客户端随手能加的头。若认它，攻击者只要
+        `X-Forwarded-Host: 127.0.0.1` 就能把自己伪装成本机。
+        """
+        source = accounts.resolve_client_source(
+            "127.0.0.1", {"X-Forwarded-Host": "127.0.0.1"}
+        )
+        self.assertFalse(
+            accounts.is_loopback_source(source),
+            "X-Forwarded-Host 被当成了真实 Host",
+        )
+
+    def test_forwarded_host_alone_counts_as_proxy(self) -> None:
+        """它出现本身只说明「经过了代理」，应归入 proxy: 前缀。"""
+        source = accounts.resolve_client_source(
+            "127.0.0.1", {"X-Forwarded-Host": "example.com"}
+        )
+        self.assertTrue(source.startswith("proxy:"), source)
+
+    def test_real_host_still_wins(self) -> None:
+        """带了真实 Host 为回环时，仍按本机处理（不能因 XFH 存在就误伤）。"""
+        source = accounts.resolve_client_source(
+            "127.0.0.1",
+            {"Host": "127.0.0.1:8898", "X-Forwarded-Host": "example.com"},
+        )
+        # XFH 存在 = 经过代理，宁可从严
+        self.assertFalse(accounts.is_loopback_source(source), source)
+
     def test_headers_none_fails_closed(self) -> None:
         """拿不到任何头时必须从严：宁可要求登录，也不能默认放行。"""
         source = accounts.resolve_client_source("127.0.0.1", None)
@@ -376,6 +407,64 @@ class TunnelWithoutForwardHeadersTest(unittest.TestCase):
             self.assertTrue(check["auto_login"], check)
 
 
+class LoopbackTrustBoundaryTest(unittest.TestCase):
+    """能不能信「回环来源」，取决于服务监听地址，不是任何 HTTP 头。
+
+    背景：nginx 默认 `proxy_set_header Host $proxy_host;`（= 127.0.0.1），
+    且默认不加 X-Forwarded-For。此时外网请求到服务端就是
+    「来自 127.0.0.1、Host: 127.0.0.1」，与真本机无法区分。
+    唯一可靠的区分依据是**启动时绑定的地址**。
+    """
+
+    def _with(self, trust: bool, bind_loopback: bool):
+        class Ctx:
+            def __enter__(self):
+                self.old = (accounts.TRUST_LOOPBACK, accounts.BIND_IS_LOOPBACK)
+                accounts.TRUST_LOOPBACK = trust
+                accounts.BIND_IS_LOOPBACK = bind_loopback
+                return self
+
+            def __exit__(self, *exc):
+                accounts.TRUST_LOOPBACK, accounts.BIND_IS_LOOPBACK = self.old
+                return False
+
+        return Ctx()
+
+    def test_bound_to_loopback_trusts_local(self) -> None:
+        with self._with(True, True):
+            self.assertTrue(
+                accounts.source_is_trusted_loopback("127.0.0.1", True)
+            )
+
+    def test_bound_outward_with_password_rejects_local(self) -> None:
+        """绑对外地址 + 已设密码：连 127.0.0.1 都不信 —— 挡住 nginx 改写 Host。"""
+        with self._with(True, False):
+            self.assertFalse(
+                accounts.source_is_trusted_loopback("127.0.0.1", True),
+                "绑 0.0.0.0 时仍信任回环，nginx 改写的 Host 就能冒充本机",
+            )
+
+    def test_bound_outward_without_password_still_trusts(self) -> None:
+        """全新机器（尚未设密码）必须放行，否则永远设不了密码（死锁）。"""
+        with self._with(True, False):
+            self.assertTrue(
+                accounts.source_is_trusted_loopback("127.0.0.1", False),
+                "新机器被拒会死锁：设密码本身需要登录态",
+            )
+
+    def test_user_override_off_wins(self) -> None:
+        """WORKFLOW_TRUST_LOOPBACK=0 时，任何情况都不信，包括新机器。"""
+        with self._with(False, True):
+            self.assertFalse(
+                accounts.source_is_trusted_loopback("127.0.0.1", False)
+            )
+
+    def test_non_loopback_never_trusted(self) -> None:
+        with self._with(True, True):
+            for src in ("192.168.11.5", "proxy:1.2.3.4", "loopback-untrusted:127.0.0.1"):
+                self.assertFalse(accounts.source_is_trusted_loopback(src, False), src)
+
+
 class LoginThrottleBehindProxyTest(unittest.TestCase):
     """端到端：代理后面不再享受「本机回环豁免」。"""
 
@@ -384,9 +473,20 @@ class LoginThrottleBehindProxyTest(unittest.TestCase):
         self.assertEqual(item["first_locked_at"], item["max"], item)
         self.assertTrue(item["last"]["locked"], item)
 
-    def test_direct_loopback_stays_exempt(self) -> None:
+    def test_direct_loopback_exempt_only_when_bound_to_loopback(self) -> None:
+        """本机豁免与否取决于服务绑的地址，不是来源地址。
+
+        绑 0.0.0.0 时必须限流：nginx 默认把 Host 改写成 127.0.0.1，
+        若此时仍豁免，外网猜密码不会计数，等于漏洞只堵了一半。
+        """
         item = run_scenario("login_throttle_direct_loopback")
-        self.assertFalse(item["any_locked"], item)
+        if item["bind_is_loopback"]:
+            self.assertFalse(item["any_locked"], item)
+        else:
+            self.assertTrue(
+                item["any_locked"],
+                "绑对外地址时回环必须限流，否则经代理的外网请求可无限猜密码",
+            )
 
 
 class ServerWiringGuardTest(unittest.TestCase):

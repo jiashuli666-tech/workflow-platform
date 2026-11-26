@@ -364,6 +364,10 @@ class Handler(SimpleHTTPRequestHandler):
             token = str((parse_qs(parsed.query).get("token") or [""])[0]).strip()
         return token
 
+    def owner_has_password(self) -> bool:
+        """所有者是否已经设过登录密码（只读，不做任何修改）。"""
+        return accounts.owner_has_password()
+
     def require_session(self, parsed=None) -> dict:
         return accounts.me(self.session_token(parsed))
 
@@ -1035,10 +1039,15 @@ class Handler(SimpleHTTPRequestHandler):
             source = accounts.resolve_client_source(
                 self.client_address[0], self.headers
             )
-            is_local = accounts.is_loopback_source(source)
+            # 能不能把这条来源当「本机」由 accounts 统一判断：
+            # 绑对外地址且已设密码时不再信任（nginx 会把 Host 改写成 127.0.0.1），
+            # 但全新机器（尚未设密码）必须放行，否则永远设不了密码。
+            trust_local = accounts.source_is_trusted_loopback(
+                source, self.owner_has_password()
+            )
             result = accounts.bootstrap(
                 token,
-                allow_auto_login=(not config.REQUIRE_AUTH) or is_local,
+                allow_auto_login=(not config.REQUIRE_AUTH) or trust_local,
                 device=self.request_device(),
             )
             headers = {}
@@ -2488,6 +2497,19 @@ def main() -> int:
             print(f"已恢复中断的任务：{len(recovered)} 个")
     except Exception:
         logger.exception("interrupted run recovery failed")
+
+    # 绑定地址决定「回环来源算不算本机」，必须在监听前同步，
+    # 否则 --host 覆盖配置时会按旧值误判。
+    accounts.set_bind_host(host=args.host)
+    if accounts.setup_window_is_risky():
+        msg = (
+            "【安全提示】服务监听在对外地址，且所有者尚未设置登录密码。"
+            "此时本机可自动登录（这是设置密码的唯一途径），"
+            "但如果前面挂了反向代理/内网穿透，外部同样可以直接进入。"
+            "请尽快打开工作台设置密码。"
+        )
+        print(msg)
+        logger.warning(msg)
 
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     url = f"http://{display_host}:{args.port}/"

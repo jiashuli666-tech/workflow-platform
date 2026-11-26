@@ -34,17 +34,26 @@ LOGIN_MAX_FAILURES = 10
 LOGIN_FAILURE_WINDOW_SECONDS = 5 * 60
 LOGIN_LOCK_SECONDS = 5 * 60
 # 本机回环豁免，避免把老板在自己机器上锁死。
-# 这个豁免只在「请求直连到达」时成立：请求只要带反向代理转发头
-# （X-Forwarded-For / X-Real-IP / Forwarded），来源就不再算回环，
-# 见 resolve_client_source()。挂 Tailscale funnel / frp / nginx 之后，
-# 外网请求不会以所有者身份自动登录。
+# 具体能不能信任，由 source_is_trusted_loopback() 综合判断：
+#   1. 请求有没有经过代理（转发头）
+#   2. 服务监听的是回环地址还是对外地址（启动参数，外部改不了）
+#   3. 所有者是否已经设过密码（未设密码时必须放行，否则永远设不了）
 LOOPBACK_SOURCES = frozenset({"127.0.0.1", "::1", "localhost"})
 # 命中锁定后最多记这么多条，防止来源伪造地址把内存撑大。
 LOGIN_FAILURE_KEYS_LIMIT = 2000
 
 # 反向代理转发头。nginx / frp / Tailscale funnel / cloudflared 都会加，
 # 加了之后 client_address 恒为 127.0.0.1，不能再据此认定本机直连。
-PROXY_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded")
+#
+# X-Forwarded-Host 也在这里：它和 X-Forwarded-For 一样由代理添加、
+# 客户端可伪造，只能当作「经过了代理」的阳性证据，
+# 绝不能当作 Host 的替代品去判断「这是不是本机」。
+PROXY_HEADERS = (
+    "X-Forwarded-For",
+    "X-Real-IP",
+    "Forwarded",
+    "X-Forwarded-Host",
+)
 _PROXY_SOURCE_PREFIX = "proxy:"
 _UNTRUSTED_LOOPBACK_PREFIX = "loopback-untrusted:"
 # 显式开关：WORKFLOW_TRUST_LOOPBACK=0 时，连真正的本机回环也不自动登录，
@@ -56,6 +65,23 @@ TRUST_LOOPBACK = ("" if _TRUST_LOOPBACK_ENV is None else _TRUST_LOOPBACK_ENV).st
     "no",
     "off",
 }
+
+# 服务监听的是不是纯回环地址。这是**启动参数**，外部请求改不了，
+# 比任何 HTTP 头都可靠。绑 0.0.0.0 意味着「我打算让别人访问」，
+# 此时从 127.0.0.1 进来的请求不再天然等于「本机使用者」。
+#
+# 注意：server.py 支持 --host 覆盖配置，所以启动时要用 set_bind_host()
+# 同步真实绑定地址，否则会按配置文件的值误判。
+_LOOPBACK_BIND_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]", ""})
+_BIND_HOST = str(getattr(config, "HOST", "") or "").strip().lower()
+BIND_IS_LOOPBACK = _BIND_HOST in _LOOPBACK_BIND_HOSTS
+
+
+def set_bind_host(host: str) -> None:
+    """记录服务实际绑定的地址（应在创建监听之前调用一次）。"""
+    global _BIND_HOST, BIND_IS_LOOPBACK
+    _BIND_HOST = str(host or "").strip().lower()
+    BIND_IS_LOOPBACK = _BIND_HOST in _LOOPBACK_BIND_HOSTS
 
 
 def forwarded_source(headers) -> str:
@@ -78,22 +104,24 @@ LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
 
 
 def host_of(headers) -> str:
-    """取 Host 头里的主机名（去掉端口、转小写）。取不到返回空串。"""
+    """取 Host 头里的主机名（去掉端口、转小写）。取不到返回空串。
+
+    只认真正的 Host。X-Forwarded-Host 可被客户端伪造，绝不拿它当
+    「这是本机」的证据 —— 它只在 forwarded_source() 里充当「经过代理」的信号。
+    """
     if headers is None:
         return ""
-    for key in ("Host", "X-Forwarded-Host"):
-        try:
-            raw = str(headers.get(key, "") or "").strip()
-        except Exception:
-            raw = ""
-        if not raw:
-            continue
-        host = raw.split(",")[0].strip()
-        # IPv6 是 [::1]:8898 这种写法，先摘括号
-        if host.startswith("["):
-            return host.split("]")[0] + "]"
-        return host.split(":")[0].strip().lower()
-    return ""
+    try:
+        raw = str(headers.get("Host", "") or "").strip()
+    except Exception:
+        raw = ""
+    if not raw:
+        return ""
+    host = raw.split(",")[0].strip()
+    # IPv6 是 [::1]:8898 这种写法，先摘括号
+    if host.startswith("["):
+        return host.split("]")[0] + "]"
+    return host.split(":")[0].strip().lower()
 
 
 def resolve_client_source(client_address: str, headers=None) -> str:
@@ -128,6 +156,31 @@ def resolve_client_source(client_address: str, headers=None) -> str:
 
 def is_loopback_source(source: str) -> bool:
     return str(source or "").strip().lower() in LOOPBACK_SOURCES
+
+
+def source_is_trusted_loopback(source: str, owner_has_password: bool) -> bool:
+    """这条来源能不能被当作「本机使用者」。
+
+    逐步收紧，任何一步不满足就返回 False：
+
+    1. 来源必须是回环（转发头已由 resolve_client_source 处理掉）。
+    2. 用户显式关掉信任（WORKFLOW_TRUST_LOOPBACK=0）—— 最高优先级，尊重配置。
+    3. 服务只绑回环地址 —— 这台机器本来就只有自己能用，可信。
+    4. 服务绑对外地址：
+       - 所有者**尚未设密码** -> 放行。这是全新机器唯一的初始化路径
+         （设置密码需要登录态，登录态只能从 bootstrap 拿到），
+         拒绝就会死锁。时间窗有限，设完密码即进入下一条。
+       - 已设密码 -> 不信任。堵住 nginx 默认把 Host 改写成 127.0.0.1
+         时，外网请求被当成本机（自动登录 + 登录锁定豁免同时失效）。
+    """
+    if not is_loopback_source(source):
+        return False
+    if not TRUST_LOOPBACK:
+        return False
+    if BIND_IS_LOOPBACK:
+        return True
+    # 绑对外地址：只允许在「尚未设密码」的初始化窗口内信任本机
+    return not owner_has_password
 
 _LOCK = threading.RLock()
 _SESSIONS: dict[str, dict] = {}
@@ -739,13 +792,21 @@ def bootstrap(
                     },
                 }
             session = _new_session(owner, store, device)
-            return {
+            result = {
                 "ok": True,
                 "user": _public_user(owner, phone_full=True),
                 "session": session,
                 "requires_login": False,
                 "auto_login": True,
             }
+            if not BIND_IS_LOOPBACK:
+                # 对外监听 + 未设密码：本机放行是必需的，但要明确告知风险。
+                result["setup_warning"] = (
+                    "服务监听在对外地址且所有者尚未设置密码。"
+                    "如果你在这台机器前面挂了反向代理/内网穿透，"
+                    "外部也能直接进入工作台。请立刻在账号面板设置密码。"
+                )
+            return result
         return {
             "ok": True,
             "requires_login": True,
@@ -754,6 +815,24 @@ def bootstrap(
                 "display_name": owner.get("display_name", ""),
             },
         }
+
+
+def setup_window_is_risky() -> bool:
+    """是否处在「对外监听 + 尚未设密码」的初始化窗口。
+
+    这个窗口必须放行本机自动登录（否则永远设不了密码），
+    但也意味着若前面挂了反向代理，外部同样能进来。
+    调用方应据此提示用户「尽快设置密码」。
+    """
+    return not BIND_IS_LOOPBACK and not owner_has_password()
+
+
+def owner_has_password() -> bool:
+    """所有者是否已经设置过登录密码。只读，不改任何状态。"""
+    with _LOCK:
+        store = _load_store()
+        owner = _ensure_owner(store)
+        return bool(owner.get("password_hash"))
 
 
 def me(token: str) -> dict:
@@ -869,7 +948,13 @@ def login(
     with _LOCK:
         normalized = str(username or "").strip().lower()
         source_key = str(source or "").strip().lower()
-        guard = not is_loopback_source(source_key)
+        store = _load_store()
+        owner = _ensure_owner(store)
+        # 「本机豁免」也要看服务绑的是哪个地址：绑对外地址时，
+        # 经代理进来的请求同样是 127.0.0.1，不能一并豁免。
+        guard = not source_is_trusted_loopback(
+            source_key, bool(owner.get("password_hash"))
+        )
         if guard:
             state = _login_attempt_state(normalized, source_key)
             if state["retry_after"]:
@@ -881,8 +966,6 @@ def login(
                     "locked": True,
                     "retry_after": state["retry_after"],
                 }
-        store = _load_store()
-        owner = _ensure_owner(store)
         user = next(
             (
                 item

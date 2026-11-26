@@ -190,10 +190,12 @@ class Handler(BaseHTTPRequestHandler):
             source = accounts.resolve_client_source(
                 self.client_address[0], self.headers
             )
-            is_local = accounts.is_loopback_source(source)
+            trust_local = accounts.source_is_trusted_loopback(
+                source, accounts.owner_has_password()
+            )
             result = accounts.bootstrap(
                 token,
-                allow_auto_login=is_local,
+                allow_auto_login=trust_local,
                 device=self.request_device(),
             )
             headers = {}
@@ -383,6 +385,9 @@ def main() -> int:
     parser.add_argument("--host", default=ADMIN_HOST)
     parser.add_argument("--port", type=int, default=ADMIN_PORT)
     args = parser.parse_args()
+    # 与主服务一致：绑定地址决定「回环来源算不算本机」
+    accounts.set_bind_host(host=args.host)
+
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     host = args.host
     if host in {"0.0.0.0", "::"}:

@@ -92,7 +92,12 @@ elif scenario == "loopback_is_exempt":
              for _ in range(accounts.LOGIN_MAX_FAILURES * 2)]
     valid = brief(accounts.login("alice", GOOD, None, "127.0.0.1"))
     valid6 = brief(accounts.login("alice", GOOD, None, "::1"))
-    out = {"last_fail": fails[-1], "valid": valid, "valid_ipv6": valid6}
+    out = {
+        "last_fail": fails[-1],
+        "valid": valid,
+        "valid_ipv6": valid6,
+        "bind_is_loopback": accounts.BIND_IS_LOOPBACK,
+    }
 
 elif scenario == "lock_is_per_account":
     for _ in range(accounts.LOGIN_MAX_FAILURES):
@@ -204,10 +209,22 @@ class LoginThrottleTest(unittest.TestCase):
             self.assertFalse(f["locked"], "3 次失败就提前锁了")
 
     def test_loopback_is_exempt(self) -> None:
-        """本机回环豁免：老板在自己机器上连错 20 次也不能被锁。"""
+        """本机回环是否豁免，取决于服务绑的地址。
+
+        绑回环地址（127.0.0.1）：这台机器只有自己能用，连错 20 次也不锁。
+        绑对外地址（0.0.0.0）  ：必须照常限流。因为 nginx 默认把 Host 改写成
+                                 127.0.0.1，若此时仍豁免，外网猜密码就是不计数、
+                                 不锁定的，等于限流形同虚设。
+        """
         item = run_scenario("loopback_is_exempt")
-        self.assertTrue(item["valid"]["ok"], "本机 127.0.0.1 被锁死了")
-        self.assertTrue(item["valid_ipv6"]["ok"], "本机 ::1 被锁死了")
+        if item["bind_is_loopback"]:
+            self.assertTrue(item["valid"]["ok"], "本机 127.0.0.1 被锁死了")
+            self.assertTrue(item["valid_ipv6"]["ok"], "本机 ::1 被锁死了")
+        else:
+            self.assertFalse(
+                item["valid"]["ok"],
+                "绑对外地址时本机也必须限流，否则经代理的外网请求可无限猜密码",
+            )
 
     def test_lock_is_per_account(self) -> None:
         """锁的是「账号 + 来源」，不能连坐其他账号或其他来源。"""
