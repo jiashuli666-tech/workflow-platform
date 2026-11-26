@@ -18,6 +18,7 @@ import argparse
 import ast
 import hashlib
 import json
+import re
 import os
 import py_compile
 import shutil
@@ -207,7 +208,7 @@ def cmd_check() -> int:
         for line in stale:
             print(f"    {line}")
 
-    print("\n[9] 批处理文件编码（必须是 GBK，否则双击没反应）")
+    print("\n[9] 批处理文件（必须 GBK + CRLF，且不许裸 python）")
     bad_bat = check_bat_encoding()
     if not bad_bat:
         print("    OK")
@@ -223,8 +224,27 @@ def cmd_check() -> int:
 # 中文 Windows 的 cmd 按 GBK(cp936) 解析批处理。UTF-8 的中文注释会被当成乱码命令执行，
 # 脚本在干正事之前就崩了，现象就是「双击图标没反应」——已经踩过一次。
 # 这里把它变成阻塞项：谁再存成 UTF-8，发版直接卡住。
+#
+# 另一个同源坑：bat 里写裸 `python` / `pythonw`。PATH 上的那个常常是 WindowsApps 空壳，
+# 命中后不报错、静默失败，用户看到的同样是「双击没反应」。必须写 Python312 的具体路径。
 BAT_DIRS = ("workflow_console", "device_client", "workbench_desktop", "shared")
 BAT_SKIP = {"__pycache__", "payload", "archives", "build", "dist"}
+BARE_PY = re.compile(r"(?i)(?<![\w\\/.\-])pythonw?(?![\w.])")
+BAT_COMMENT = re.compile(r"(?i)^(rem(\s|$)|::)")
+BAT_ECHO = re.compile(r"(?i)^@?echo(\s|$)")
+
+
+def _bare_python_hits(text: str) -> list[tuple[int, str]]:
+    """找出 bat 里直接调用 python/pythonw 的行（排除 %变量% 引用、注释、echo）。"""
+    hits: list[tuple[int, str]] = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped or BAT_COMMENT.match(stripped) or BAT_ECHO.match(stripped):
+            continue
+        cleaned = re.sub(r"%[^%]+%", "", stripped)  # %PYTHONW% 这类变量不算裸调用
+        if BARE_PY.search(cleaned):
+            hits.append((lineno, stripped))
+    return hits
 
 
 def check_bat_encoding() -> list[str]:
@@ -243,23 +263,40 @@ def check_bat_encoding() -> list[str]:
             except OSError:
                 continue
             rel = path.relative_to(ROOT)
-            if raw.startswith(b"\xef\xbb\xbf"):
-                problems.append(f"{rel}: 带 UTF-8 BOM，cmd 会把 BOM 当命令，必崩")
-                continue
+            text = None
+            for enc in ("utf-8-sig", "gbk", "latin-1"):
+                try:
+                    text = raw.decode(enc)
+                    break
+                except UnicodeDecodeError:
+                    continue
+
+            is_ascii = True
             try:
                 raw.decode("ascii")
-                continue  # 纯英文，安全
             except UnicodeDecodeError:
-                pass
-            try:
-                raw.decode("utf-8")
-            except UnicodeDecodeError:
-                continue  # 不是合法 UTF-8，那就是 GBK 或其它，放行
-            # 是合法 UTF-8 且有中文 → 危险
-            if any("\u4e00" <= ch <= "\u9fff" for ch in raw.decode("utf-8")):
-                problems.append(f"{rel}: UTF-8 中文，cmd 按 GBK 解析会崩（存成 GBK/cp936）")
+                is_ascii = False
+
+            if raw.startswith(b"\xef\xbb\xbf"):
+                problems.append(f"{rel}: 带 UTF-8 BOM，cmd 会把 BOM 当命令，必崩")
+            elif not is_ascii:
+                try:
+                    utf8_text = raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    utf8_text = None
+                # 合法 UTF-8 且有中文 → cmd 按 GBK 解析会崩
+                if utf8_text and any("\u4e00" <= ch <= "\u9fff" for ch in utf8_text):
+                    problems.append(f"{rel}: UTF-8 中文，cmd 按 GBK 解析会崩（存成 GBK/cp936）")
+
             if b"\r\n" not in raw:
                 problems.append(f"{rel}: 只有 LF 换行，cmd 的 if(...) 块会解析错（改 CRLF）")
+
+            if text:
+                for lineno, line in _bare_python_hits(text):
+                    problems.append(
+                        f"{rel}:{lineno}: 裸 python/pythonw（PATH 上可能是 WindowsApps 空壳，"
+                        f"会静默失败），改用 Python312 具体路径：{line}"
+                    )
     return problems
 
 
