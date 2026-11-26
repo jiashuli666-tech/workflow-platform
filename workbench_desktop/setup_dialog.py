@@ -19,7 +19,11 @@ from tkinter import filedialog, messagebox
 
 APP_TITLE = "WorkFlow 工作台 · 安装"
 ROOT = Path(__file__).resolve().parent
-PAYLOAD_DIR = ROOT.parent / "workbench_package"
+# 安装源必须是 release_check.py sync 出来的那份 payload，不能是别处。
+# 这里原来写的是 ROOT.parent / "workbench_package"——那是很久以前的旧发布快照，
+# 里面还是带安全漏洞的老代码。源码态直接跑这个安装器，装出来的就是有洞的版本；
+# 打包成 exe 时走 frozen 分支反而没事，所以这个坑一直没被发现（2026-11-27 才查出来）。
+PAYLOAD_DIR = ROOT / "payload"
 if getattr(sys, "frozen", False):
     ROOT = Path(getattr(sys, "_MEIPASS", ROOT))
     PAYLOAD_DIR = ROOT / "payload"
@@ -133,6 +137,14 @@ class SetupWindow:
         hotkey = self.hotkey.get().strip()
         if not install_dir.name or install_dir.name.lower() in {"windows", "program files", "program files (x86)"}:
             self.status.configure(text="请选择一个专用空文件夹作为安装位置", fg="#e07a7a")
+            return
+        # 安装源不在就直接说清楚。以前这里是 copytree 抛异常，
+        # 用户看到的是一个看不懂的报错，不知道「该先同步 payload」。
+        if not (PAYLOAD_DIR / "workflow_console").is_dir():
+            self.status.configure(
+                text=f"安装源缺失：{PAYLOAD_DIR / 'workflow_console'}（先跑 py -3.12 tools/release_check.py sync）",
+                fg="#e07a7a",
+            )
             return
         try:
             install_dir.mkdir(parents=True, exist_ok=True)

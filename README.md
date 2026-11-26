@@ -15,8 +15,8 @@
 | `device_client/` | Windows 设备客户端源码 | 是，客户端源码 |
 | `workbench_desktop_build/` | 桌面端 EXE、安装器、自动更新清单和 PyInstaller 构建缓存 | 否，构建产物 |
 | `device_client_build/` | 设备客户端 EXE 和构建缓存 | 否，构建产物 |
-| `workbench_package/` | 完整绿色包/安装包源目录 | 否，发布物 |
-| `workbench_package_clean/` | 精简发布包 | 否，发布物 |
+| `workbench_desktop/payload/` | 安装器的安装源，由 `release_check.py sync` 生成 | 否，构建产物 |
+| `archives/legacy_package_snapshots_20261127/` | 旧发布快照，**勿部署**（代码已过期） | 否，仅存档 |
 | `device_agent_bundle/` | 独立设备代理小包源码 | 是，小型兼容包 |
 | `shared/` | 生态内共用脚本，目前包含 `safe_write.py` | 是 |
 | `logs/` | 工作台与 Agent 运行日志 | 运行数据 |

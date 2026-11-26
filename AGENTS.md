@@ -6,7 +6,7 @@
 
 1. 先读根目录 `README.md` 的目录结构、启动和构建命令。
 2. 默认只修改源码目录：`workflow_console/`、`workbench_desktop/`、`device_client/`、`device_agent_bundle/`、`shared/`。
-3. 不直接修改构建产物：`workbench_desktop_build/`、`device_client_build/`、`workbench_package/`、`workbench_package_clean/`、`archives/`。需要更新时从源码重新构建。
+3. 不直接修改构建产物：`workbench_desktop_build/`、`device_client_build/`、`workbench_desktop/payload/`、`archives/`。需要更新时从源码重新构建。
 
 ## 多人协作规矩（老板 2026-11-26 拍板：方案 B）
 

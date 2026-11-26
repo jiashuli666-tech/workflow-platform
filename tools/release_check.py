@@ -237,6 +237,24 @@ def cmd_check(allow_dirty: bool = False) -> int:
             print(f"    {line}")
         fail += len(dirty)
 
+    print("\n[12] 安装器安装源（不许指回 workbench_package 那种旧快照）")
+    installer = check_installer_source()
+    if not installer:
+        print("    OK")
+    else:
+        for line in installer:
+            print(f"    {line}")
+        fail += len(installer)
+
+    print("\n[13] 源码换行符（整篇 CRLF 会让 diff 变成整文件重写）")
+    crlf = check_py_line_endings()
+    if not crlf:
+        print("    OK")
+    else:
+        for line in crlf:
+            print(f"    {line}")
+        fail += len(crlf)
+
     print(f"\n=== 共 {fail} 个阻塞项 ===")
     return 1 if fail else 0
 
@@ -442,6 +460,100 @@ def check_uncommitted_source() -> list[str]:
         "确认后加 --allow-dirty"
     )
     return lines
+
+
+def check_installer_source() -> list[str]:
+    """安装器的安装源必须是 sync 出来的 payload，不能是任何旧快照目录。
+
+    2026-11-27 查出来的：`setup_dialog.py` 源码态把 PAYLOAD_DIR 指向
+    `ROOT.parent / "workbench_package"`——那是几周前的旧快照，里面还是
+    带安全漏洞的老代码。源码态直接跑安装器，装出来的就是有洞的版本；
+    打包成 exe 走 frozen 分支反而是对的，所以这个坑一直没暴露。
+
+    这里不靠字符串搜索（注释里也会提到目录名），而是直接 AST 解析那一行赋值，
+    确认它指向 ROOT / "payload"。
+    """
+    path = ROOT / "workbench_desktop" / "setup_dialog.py"
+    if not path.is_file():
+        return []
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    except SyntaxError as exc:
+        return [f"setup_dialog.py 语法错误，解析不了安装源：{exc}"]
+
+    def is_root_payload(node) -> bool:
+        # ROOT / "payload"
+        return (
+            isinstance(node, ast.BinOp)
+            and isinstance(node.op, ast.Div)
+            and isinstance(node.left, ast.Name)
+            and node.left.id == "ROOT"
+            and isinstance(node.right, ast.Constant)
+            and str(node.right.value).lower() == "payload"
+        )
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            if "PAYLOAD_DIR" in names:
+                if is_root_payload(node.value):
+                    return []
+                shown = ast.unparse(node.value) if hasattr(ast, "unparse") else "?"
+                return [
+                    f"setup_dialog.py: PAYLOAD_DIR = {shown}，"
+                    f"安装源必须写成 ROOT / \"payload\"（旧快照目录里的代码是过期的）"
+                ]
+    return ["setup_dialog.py: 找不到 PAYLOAD_DIR 赋值，安装源无法确认"]
+
+
+def check_py_line_endings() -> list[str]:
+    """Python 源码被整篇改成 CRLF：git 会把 diff 变成整文件重写。
+
+    2026-11-27 一晚踩了两次：一次 srt_check.py（326 行变更实际只改 4 行），
+    一次 test_proxy_loopback.py（322 行）。根因是 Python 文本模式写文件时
+    `\\n` 会被自动转成 `\\r\\n`——这不是谁粗心，是默认行为，靠约定防不住。
+
+    只报「回归」：仓库里本来就有 7 个文件整篇 CRLF，那是历史遗留，不逼大家
+    现在去重写（重写本身又是一次整文件变更）。所以判据是——HEAD 里是 LF，
+    工作区变成整篇 CRLF，才算这次改动引入的问题。
+    """
+    if not (ROOT / ".git").exists():
+        return []
+    dirs = ["workflow_console", "workbench_desktop", "device_client", "shared", "tools", "tests"]
+    problems: list[str] = []
+    for folder in dirs:
+        base = ROOT / folder
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*.py"):
+            if "__pycache__" in path.parts or "payload" in path.parts:
+                continue
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            crlf = raw.count(b"\r\n")
+            lf_only = raw.count(b"\n") - crlf
+            if not crlf or lf_only:
+                continue  # 不是整篇 CRLF
+            rel_path = path.relative_to(ROOT).as_posix()
+            try:
+                old = subprocess.run(
+                    ["git", "show", f"HEAD:{rel_path}"],
+                    cwd=str(ROOT), capture_output=True, timeout=20,
+                ).stdout
+            except Exception:
+                continue
+            if not old:
+                continue  # 新文件，没有基准
+            old_crlf = old.count(b"\r\n")
+            old_lf_only = old.count(b"\n") - old_crlf
+            if old_lf_only and not old_crlf:
+                problems.append(
+                    f"{rel_path}: 原来只有 LF，现在整篇变成 CRLF"
+                    f"（{crlf} 行全变，diff 没法 review）——用 newline='\\n' 写文件"
+                )
+    return problems
 
 
 def _age_text(seconds: float) -> str:
