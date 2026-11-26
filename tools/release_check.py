@@ -89,6 +89,9 @@ def local_module_problems(directory: Path) -> list[str]:
     problems = []
     py_files = [p for p in directory.glob("*.py")]
     have = {p.stem for p in py_files}
+    # 目录形式的包（含 __init__.py）也算「自己人」，
+    # 否则新加一个 executors/ 这样的包会被误报成「导入了不存在的模块」。
+    have |= {p.name for p in directory.iterdir() if p.is_dir() and (p / "__init__.py").is_file()}
     for p in py_files:
         try:
             tree = ast.parse(p.read_text(encoding="utf-8"))
