@@ -547,6 +547,99 @@ body {
   margin-bottom: 0;
 }
 
+.env-check-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.env-check-summary {
+  margin-top: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.6;
+}
+
+.env-check-summary.ok {
+  border-color: color-mix(in srgb, var(--ok) 30%, var(--line));
+  background: color-mix(in srgb, var(--ok) 7%, transparent);
+  color: var(--ok);
+}
+
+.env-check-summary.bad {
+  border-color: color-mix(in srgb, var(--bad) 30%, var(--line));
+  background: color-mix(in srgb, var(--bad) 7%, transparent);
+  color: var(--bad);
+}
+
+.env-check-list {
+  display: grid;
+  gap: 5px;
+  margin-top: 8px;
+  max-height: 240px;
+  overflow: auto;
+}
+
+.env-check-item {
+  display: grid;
+  grid-template-columns: 7px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 8px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  font-size: 9px;
+}
+
+.env-check-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.env-check-item.bad .env-check-dot {
+  background: var(--bad);
+  box-shadow: 0 0 7px color-mix(in srgb, var(--bad) 55%, transparent);
+}
+
+.env-check-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.env-check-state {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+  color: var(--ok);
+  font-size: 8px;
+}
+
+.env-check-item.bad .env-check-state {
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+  color: var(--bad);
+}
+
+.env-check-detail {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  color: var(--soft);
+  font-family: Consolas, "Cascadia Code", monospace;
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .account-login-card {
   width: min(430px, 92vw);
 }

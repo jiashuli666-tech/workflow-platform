@@ -83,6 +83,7 @@ const state = {
   account: null,
   accountLoginRequired: false,
   accountBusy: false,
+  envCheck: null,
   model: localStorage.getItem("pipeline-model") || "workbuddy/auto",
   autoRun: localStorage.getItem("pipeline-auto") === "1",
   collapsed: new Set(),
@@ -731,6 +732,7 @@ async function openAccountModal() {
   $("account-confirm-password").value = "";
   $("account-modal").classList.remove("hidden");
   void loadDeviceScan();
+  void loadEnvCheck();
 }
 
 function deviceStatusMeta(item) {
@@ -892,6 +894,100 @@ async function loadDeviceScan(force = false) {
   } finally {
     if (button) button.disabled = false;
   }
+}
+
+function envCheckRow(item) {
+  const ok = Boolean(item?.ok);
+  const detail = String(item?.detail || "");
+  const name = escapeHtml(item?.name || "");
+  const title = escapeHtml(detail);
+  return `<div class="env-check-item ${ok ? "ok" : "bad"}">
+    <span class="env-check-dot"></span>
+    <span class="env-check-name">${name}</span>
+    <span class="env-check-state">${ok ? "正常" : "异常"}</span>
+    <span class="env-check-detail" title="${title}">${title}</span>
+  </div>`;
+}
+
+function renderEnvCheck(data) {
+  const list = $("env-check-list");
+  const summary = $("env-check-summary");
+  if (!list || !summary) return;
+  const checks = Array.isArray(data?.checks) ? data.checks : [];
+  summary.classList.remove("ok", "bad");
+  if (!checks.length) {
+    summary.textContent = "没有拿到检测结果。";
+    list.innerHTML = "";
+    return;
+  }
+  const failed = checks.filter((item) => !item.ok);
+  const passed = checks.filter((item) => item.ok);
+  if (failed.length) {
+    summary.classList.add("bad");
+    summary.textContent = `${failed.length} 项异常 · 共 ${checks.length} 项，异常项已排在最前`;
+  } else {
+    summary.classList.add("ok");
+    summary.textContent = `全部正常 · 共 ${checks.length} 项`;
+  }
+  list.innerHTML = [...failed, ...passed].map(envCheckRow).join("");
+}
+
+async function loadEnvCheck() {
+  const list = $("env-check-list");
+  const summary = $("env-check-summary");
+  const button = $("env-check-refresh");
+  if (!list || !summary) return false;
+  state.envCheck = null;
+  if (button) button.disabled = true;
+  summary.classList.remove("ok", "bad");
+  summary.textContent = "正在检测…";
+  list.innerHTML = `<div class="viewer-empty">正在检测路径与依赖…</div>`;
+  try {
+    const data = await apiJson("/api/config/check");
+    if (!Array.isArray(data?.checks)) {
+      throw new Error(data?.error || "检测失败");
+    }
+    state.envCheck = data;
+    renderEnvCheck(data);
+    return true;
+  } catch (error) {
+    summary.classList.remove("ok", "bad");
+    summary.textContent = "检测失败";
+    list.innerHTML = `<div class="viewer-empty">检测失败：${escapeHtml(
+      error.message
+    )}</div>`;
+    return false;
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function copyEnvCheck() {
+  const data = state.envCheck;
+  if (!Array.isArray(data?.checks)) {
+    toast("还没有检测结果，先点「重新检测」");
+    return;
+  }
+  const failed = data.checks.filter((item) => !item.ok);
+  const lines = [
+    `环境自检 · ${data.now || ""} · 异常 ${failed.length} / 共 ${data.checks.length}`,
+    ...data.checks.map(
+      (item) =>
+        `${item.ok ? "OK  " : "FAIL"} ${item.name || ""}${item.detail ? " — " + item.detail : ""}`
+    ),
+  ];
+  const text = lines.join("\n");
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+  }
+  toast(`已复制自检结果（${failed.length} 项异常）`);
 }
 
 async function openDeviceDirectory(key) {
@@ -10065,6 +10161,12 @@ $("account-logout").addEventListener("click", () => {
 });
 $("device-refresh").addEventListener("click", () => {
   void loadDeviceScan(true);
+});
+$("env-check-refresh").addEventListener("click", () => {
+  void loadEnvCheck();
+});
+$("env-check-copy").addEventListener("click", () => {
+  void copyEnvCheck();
 });
 $("device-list").addEventListener("click", (event) => {
   const target = event.target.closest("[data-device-open]");

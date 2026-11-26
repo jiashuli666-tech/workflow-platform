@@ -15,7 +15,7 @@
       }
     } catch {}
   </script>
-  <link rel="stylesheet" href="style.css?v=20261125b2">
+  <link rel="stylesheet" href="style.css?v=20261126b">
 </head>
 <body>
   <div class="app">
@@ -764,6 +764,20 @@
       </div>
       <div class="account-section">
         <div class="account-section-title-row">
+          <div class="account-section-title">环境自检</div>
+          <span class="env-check-actions">
+            <button id="env-check-copy" class="mini-btn" type="button">复制结果</button>
+            <button id="env-check-refresh" class="mini-btn" type="button">重新检测</button>
+          </span>
+        </div>
+        <div id="env-check-summary" class="env-check-summary">打开面板时自动检测路径、模型网关和依赖。</div>
+        <div id="env-check-list" class="env-check-list"></div>
+        <div class="account-section-note">
+          检查模型网关、models.json、safe_write、寒霜库、剪映草稿以及各业务目录是否存在。换电脑或移动目录后先看这里，红项就是原因。
+        </div>
+      </div>
+      <div class="account-section">
+        <div class="account-section-title-row">
           <div class="account-section-title">本机设备与软件</div>
           <button id="device-refresh" class="mini-btn" type="button">重新扫描</button>
         </div>
@@ -954,6 +968,6 @@
   <input id="asset-import-input" type="file" accept="image/*" multiple hidden>
 
   <div id="toast" class="toast"></div>
-<script src="app.js?v=20261125b2"></script>
+<script src="app.js?v=20261126b"></script>
 </body>
 </html>

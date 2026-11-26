@@ -29,8 +29,10 @@
     "action_log": "D:/我的文件/AI模型工作区/workflow/workflow_platform/logs/agent_actions.jsonl",
     "hanshuang_db": "C:/Users/j/AppData/Local/ai-vidu-electron/User Data/database/hanshuangai.db",
     "hanshuang_app": "D:/我的文件/寒霜/ai-vidu-electron/寒霜AI.exe",
-    "jianying_drafts": "D:/我的文件/剪映/草稿/JianyingPro Drafts",
-    "_comment": "仓库自身的路径（safe_write/workflows/projects/threads/log/action_log）已改由 config.py 按仓库位置解析，这里的值不再生效，仅作历史参考。业务数据路径（workspace/manju/jianying/highlight/deepseek/hanshuang_*/jianying_drafts）仍然从这里读取。"
+    "jianying_drafts": "D:/我的文件/剪映/草稿/JianyingPro Drafts"
+  },
+  "notes": {
+    "paths": "仓库自身的路径（safe_write/workflows/projects/threads/log/action_log）已改由 config.py 按仓库位置解析，这里的值不再生效，仅作历史参考。业务数据路径（workspace/manju/jianying/highlight/deepseek/hanshuang_*/jianying_drafts）仍然从这里读取。"
   },
   "samples": {
     "script": "D:/我的文件/AI模型工作区/Codex工作区/工作区/manju_workspace/01_剧本库/七零辣妈带六宝，大院闹翻天/原始剧本/七零辣妈带六宝，大院闹翻天.docx",
