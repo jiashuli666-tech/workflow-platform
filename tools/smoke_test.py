@@ -235,6 +235,28 @@ def local_head() -> tuple[str, bool]:
         return "", False
 
 
+def service_commits_since(commit: str) -> list[str]:
+    """从服务所跑的那个提交到现在，有哪些提交动过服务代码。
+
+    只改 tools/、文档、测试不算——那些不影响正在跑的进程，不该报「要重启」。
+    """
+    try:
+        import subprocess
+
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+        out = subprocess.run(
+            ["git", "log", "--oneline", f"{commit}..HEAD", "--",
+             "workflow_console", "workbench_desktop", "device_client", "shared"],
+            cwd=str(ROOT), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=5, creationflags=flags,
+        )
+        if out.returncode != 0:
+            return []
+        return [line for line in out.stdout.strip().splitlines() if line.strip()]
+    except Exception:
+        return []
+
+
 def check_build(health: dict, res: Result) -> None:
     """服务跑的代码是不是当前这份。这是「改了没重启」「跑的是旧副本」的自动探测器。"""
     print("\n[5] 运行代码版本")
@@ -257,19 +279,31 @@ def check_build(health: dict, res: Result) -> None:
         return
     if commit == head:
         res.add("与本地 HEAD 一致", True, f"{head}")
-    elif dirty:
+        return
+    if dirty:
         res.add(
             "服务版本落后于工作区",
             True,
             f"服务跑 {commit}，本地 HEAD {head}（工作区有未提交改动，属正常）",
             kind="info",
         )
-    else:
+        return
+    # 落后，但要看落后的这些提交有没有动服务代码。只改 tools/文档不算。
+    touched = service_commits_since(commit)
+    if not touched:
         res.add(
-            "服务跑的代码不是最新提交",
-            False,
-            f"服务跑 {commit}，本地 HEAD {head} —— 改了代码没重启服务",
+            "服务版本落后但不影响运行",
+            True,
+            f"服务跑 {commit}，HEAD {head}，差的是工具/文档改动，不用重启",
+            kind="info",
         )
+        return
+    res.add(
+        "服务跑的代码不是最新提交",
+        False,
+        f"服务跑 {commit}，本地 HEAD {head}，有 {len(touched)} 个改动服务代码的提交没生效"
+        f"（最新：{touched[0][:60]}）—— 重启服务",
+    )
 
 
 def check_auth_posture(payloads: dict, res: Result) -> None:
