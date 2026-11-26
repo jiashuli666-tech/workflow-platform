@@ -19,7 +19,7 @@ from pathlib import Path
 import device_agent
 
 
-CLIENT_VERSION = "1.0.2"
+CLIENT_VERSION = "1.0.3"
 FROZEN = bool(getattr(sys, "frozen", False))
 
 
@@ -72,8 +72,11 @@ def check_update(
 ) -> None:
     server = str(config.get("server") or "").rstrip("/")
     token = str(config.get("token") or "")
-    if not server or not token:
+    if not server:
         return
+    # 令牌可以为空：服务端默认不要求令牌，本地也允许留空。
+    # 以前这里写的是 `not token` 就直接 return——结果令牌留空的机器永远收不到更新，
+    # 修好的 bug 传不下去。真要求令牌时服务端会返回 403，由调用方捕获后跳过这一轮。
     manifest = fetch_json(server + "/api/device/client_manifest", token)
     latest = str(manifest.get("latest_version") or "")
     if not latest or version_tuple(latest) <= version_tuple(local_version):

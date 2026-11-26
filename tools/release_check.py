@@ -217,6 +217,15 @@ def cmd_check() -> int:
             print(f"    {line}")
         fail += len(bad_bat)
 
+    print("\n[10] 设备客户端更新链（代码改了但版本号没升，别人的客户端就收不到）")
+    chain = check_client_update_chain()
+    if not chain:
+        print("    OK")
+    else:
+        for line in chain:
+            print(f"    {line}")
+        fail += len(chain)
+
     print(f"\n=== 共 {fail} 个阻塞项 ===")
     return 1 if fail else 0
 
@@ -340,6 +349,53 @@ def _newest_mtime(root: Path) -> tuple[float, Path | None]:
         if mtime > best[0]:
             best = (mtime, path)
     return best
+
+
+def check_client_update_chain() -> list[str]:
+    """设备客户端代码改了、版本号没升，别人的客户端就永远收不到更新。
+
+    客户端判断更新的条件是 `latest_version > 本地版本`。所以只要版本号不变，
+    代码改了也白改——服务端明明返回了新代码，客户端看版本号一样就跳过。
+    今晚真实撞到：device_agent.py / client_app.py 改了好几轮，version.json 还停在 1.0.2。
+
+    判断依据是构建时写下的 version_stamp.json：记着「上次打包时用的是哪个版本号、
+    代码指纹是多少」。现在代码指纹变了、版本号却没变，就是断了更新链。
+    """
+    try:
+        import sys as _sys
+
+        _sys.path.insert(0, str(ROOT / "workflow_console"))
+        import client_package  # noqa: E402
+    except Exception as exc:
+        return [f"读不到客户端打包模块，跳过这项检查：{exc}"]
+
+    stamp_path = ROOT / "device_client_build" / "version_stamp.json"
+    if not stamp_path.is_file():
+        return []  # 还没打过包，没有基准可比
+
+    try:
+        stamp = json.loads(stamp_path.read_text(encoding="utf-8"))
+        current_version = str(client_package._version_info().get("version") or "")
+        current_sha = hashlib.sha256(client_package.code_zip()).hexdigest()
+    except Exception as exc:
+        return [f"更新链检查出错：{exc}"]
+
+    old_version = str(stamp.get("version") or "")
+    old_sha = str(stamp.get("code_sha256") or "")
+    if current_sha == old_sha:
+        return []  # 代码没变，没事
+    if current_version != old_version:
+        return []  # 代码变了、版本号也升了，正常
+    # 自动算下一个版本号，别写死（写死会给出「还是 1.0.3，请升到 1.0.3」这种废话）
+    parts = current_version.split(".")
+    try:
+        nxt = ".".join(parts[:2] + [str(int(parts[2]) + 1)]) if len(parts) == 3 else "1.0.1"
+    except (ValueError, IndexError):
+        nxt = "1.0.1"
+    return [
+        f"device_client 代码改过，但 version.json 还是 {current_version}，"
+        f"别人的客户端不会更新（把版本号改成 {nxt}）"
+    ]
 
 
 def _age_text(seconds: float) -> str:
@@ -519,6 +575,23 @@ def cmd_build() -> int:
         if title == "桌面壳 EXE":
             shutil.copy2(shell, PAYLOAD_DIR / "WorkFlowWorkbench.exe")
             print("    已同步到 payload")
+
+    # 记下这次打包用的版本号和客户端代码指纹。下次体检靠它判断
+    # 「代码改了但版本号没升」——那种情况别人的客户端永远收不到更新。
+    try:
+        sys.path.insert(0, str(ROOT / "workflow_console"))
+        import client_package
+
+        stamp = {
+            "version": client_package._version_info().get("version"),
+            "code_sha256": hashlib.sha256(client_package.code_zip()).hexdigest(),
+            "built_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        (DEVICE_BUILD / "version_stamp.json").write_text(
+            json.dumps(stamp, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    except Exception as exc:
+        print(f"    警告：没写下更新链基准（{exc}），下次体检会跳过这一项")
 
     manifest = BUILD / "workbench_manifest.json"
     data = {}

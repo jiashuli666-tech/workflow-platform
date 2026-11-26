@@ -34,12 +34,63 @@ LOGIN_MAX_FAILURES = 10
 LOGIN_FAILURE_WINDOW_SECONDS = 5 * 60
 LOGIN_LOCK_SECONDS = 5 * 60
 # 本机回环豁免，避免把老板在自己机器上锁死。
-# 前提：服务是直连的（server.py 直接 ThreadingHTTPServer 绑定，不经反向代理）。
-# 如果以后在 8898 前面挂了隧道/反向代理，所有请求的来源都会变成 127.0.0.1，
-# 这个豁免就变成了一道后门——届时必须改用校验过的 X-Forwarded-For 再判断。
+# 这个豁免只在「请求直连到达」时成立：请求只要带反向代理转发头
+# （X-Forwarded-For / X-Real-IP / Forwarded），来源就不再算回环，
+# 见 resolve_client_source()。挂 Tailscale funnel / frp / nginx 之后，
+# 外网请求不会以所有者身份自动登录。
 LOOPBACK_SOURCES = frozenset({"127.0.0.1", "::1", "localhost"})
 # 命中锁定后最多记这么多条，防止来源伪造地址把内存撑大。
 LOGIN_FAILURE_KEYS_LIMIT = 2000
+
+# 反向代理转发头。nginx / frp / Tailscale funnel / cloudflared 都会加，
+# 加了之后 client_address 恒为 127.0.0.1，不能再据此认定本机直连。
+PROXY_HEADERS = ("X-Forwarded-For", "X-Real-IP", "Forwarded")
+_PROXY_SOURCE_PREFIX = "proxy:"
+_UNTRUSTED_LOOPBACK_PREFIX = "loopback-untrusted:"
+# 显式开关：WORKFLOW_TRUST_LOOPBACK=0 时，连真正的本机回环也不自动登录，
+# 一律走账号密码与失败计数（挂代理、或多人共用一台机器时用）。
+_TRUST_LOOPBACK_ENV = os.environ.get("WORKFLOW_TRUST_LOOPBACK")
+TRUST_LOOPBACK = ("" if _TRUST_LOOPBACK_ENV is None else _TRUST_LOOPBACK_ENV).strip().lower() not in {
+    "0",
+    "false",
+    "no",
+    "off",
+}
+
+
+def forwarded_source(headers) -> str:
+    """返回代理声明的原始来源；没走代理返回空串。"""
+    if headers is None:
+        return ""
+    for key in PROXY_HEADERS:
+        try:
+            value = str(headers.get(key, "") or "").strip()
+        except Exception:
+            value = ""
+        if value:
+            # X-Forwarded-For 是逗号链，第一个才是真实客户端。
+            return value.split(",")[0].strip()
+    return ""
+
+
+def resolve_client_source(client_address: str, headers=None) -> str:
+    """把连接来源解析成可用于鉴权判断的标识。
+
+    - 带转发头 → "proxy:<原始来源>"，永远不算回环
+    - 直连回环 → 原样返回，可享受本机自动登录（TRUST_LOOPBACK 开启时）
+    - TRUST_LOOPBACK 关闭 → 回环降级成普通来源，走正常登录
+    """
+    addr = str(client_address or "").strip()
+    forwarded = forwarded_source(headers)
+    if forwarded:
+        return f"{_PROXY_SOURCE_PREFIX}{forwarded}"
+    if not TRUST_LOOPBACK and addr.lower() in LOOPBACK_SOURCES:
+        return f"{_UNTRUSTED_LOOPBACK_PREFIX}{addr}"
+    return addr
+
+
+def is_loopback_source(source: str) -> bool:
+    return str(source or "").strip().lower() in LOOPBACK_SOURCES
 
 _LOCK = threading.RLock()
 _SESSIONS: dict[str, dict] = {}
@@ -781,7 +832,7 @@ def login(
     with _LOCK:
         normalized = str(username or "").strip().lower()
         source_key = str(source or "").strip().lower()
-        guard = source_key not in LOOPBACK_SOURCES
+        guard = not is_loopback_source(source_key)
         if guard:
             state = _login_attempt_state(normalized, source_key)
             if state["retry_after"]:

@@ -187,7 +187,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/account/bootstrap":
             token = str(payload.get("token") or self.token(parsed))
-            is_local = str(self.client_address[0]) in {"127.0.0.1", "::1"}
+            source = accounts.resolve_client_source(
+                self.client_address[0], self.headers
+            )
+            is_local = accounts.is_loopback_source(source)
             result = accounts.bootstrap(
                 token,
                 allow_auto_login=is_local,
@@ -207,7 +210,9 @@ class Handler(BaseHTTPRequestHandler):
                 payload.get("username", ""),
                 payload.get("password", ""),
                 device=self.request_device(),
-                source=str(self.client_address[0]),
+                source=accounts.resolve_client_source(
+                    self.client_address[0], self.headers
+                ),
             )
             headers = {}
             session_token = str((result.get("session") or {}).get("token") or "")
