@@ -49,7 +49,11 @@ LOCAL_MODULES_HINT = "顶层 import 里找不到对应 .py 文件"
 
 
 def rel(p: Path) -> str:
-    return str(p.relative_to(ROOT))
+    try:
+        return str(p.relative_to(ROOT))
+    except ValueError:
+        # 仓库外的路径（比如测试用临时目录）直接给绝对路径，不要让体检本身崩掉
+        return str(p)
 
 
 def sha(p: Path) -> str:

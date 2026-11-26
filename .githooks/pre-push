@@ -1,0 +1,36 @@
+#!/bin/sh
+# pre-push 体检。启用方式（每人一次）：
+#     git config core.hooksPath .githooks
+#
+# 只查语法和缺失模块，不查 payload 漂移（那个开发期永远不一致，会天天拦人）。
+# 逃生口：git push --no-verify
+#
+# 重要：只有"体检明确判定不合格"（退出码 1）才拦。
+# Python 找不到、脚本崩了、路径不对——一律放行，绝不因为工具自身故障卡住全队。
+
+# 找解释器：优先 py -3.12（本机 python 是商店空壳）
+if command -v py >/dev/null 2>&1; then
+    PY_CMD="py -3.12"
+elif command -v python3 >/dev/null 2>&1; then
+    PY_CMD="python3"
+elif command -v python >/dev/null 2>&1; then
+    PY_CMD="python"
+else
+    exit 0
+fi
+
+# 在仓库根跑
+cd "$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+
+$PY_CMD tools/pre_push_check.py
+rc=$?
+
+if [ "$rc" -eq 1 ]; then
+    echo ""
+    echo "  修完再推。确认没问题要跳过：git push --no-verify"
+    echo ""
+    exit 1
+fi
+
+# 其它任何退出码（含 127 找不到命令、脚本异常）都放行
+exit 0
