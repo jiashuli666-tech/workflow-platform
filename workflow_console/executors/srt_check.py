@@ -95,6 +95,7 @@ def _check_one(path: Path, max_chars: int | None) -> dict:
     if result["returncode"] not in (0, 1):
         return {
             "file": path.name,
+            "name": path.name,
             "ok": False,
             "error": (result["stderr"] or result["stdout"]).strip()[:500] or "check_srt 执行失败",
         }
@@ -103,12 +104,15 @@ def _check_one(path: Path, max_chars: int | None) -> dict:
     except json.JSONDecodeError:
         return {
             "file": path.name,
+            "name": path.name,
             "ok": False,
             "error": "check_srt 没有返回合法 JSON：" + result["stdout"][:300],
         }
     errors = report.get("errors") or []
     return {
         "file": str(path),
+        # 界面按 name 显示短文件名；file 保留完整路径方便排查
+        "name": path.name,
         "ok": True,
         "passed": not errors,
         "errors": errors,
