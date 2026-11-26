@@ -116,11 +116,11 @@ def step_sync() -> bool:
     return True
 
 
-def step_check() -> bool:
+def step_check(allow_dirty: bool = False) -> bool:
     step("2 发布体检（必须 0 阻塞）")
     import release_check
 
-    rc = release_check.cmd_check()
+    rc = release_check.cmd_check(allow_dirty=allow_dirty)
     if rc != 0:
         bad("有阻塞项，修完再发版")
         return False
@@ -336,13 +336,14 @@ def main() -> int:
     ap.add_argument("--base", default=DEFAULT_BASE)
     ap.add_argument("--no-restart", action="store_true", help="跳过重启服务")
     ap.add_argument("--no-gui", action="store_true", help="打包后不启动 exe 验证界面")
+    ap.add_argument("--allow-dirty", action="store_true", help="工作区有未提交改动也放行（包里的内容不对应任何提交，慎用）")
     args = ap.parse_args()
 
     started = time.time()
     print(f"发版流程：{args.cmd}    仓库 {ROOT.name}")
 
     if args.cmd == "check":
-        return 0 if step_check() else 1
+        return 0 if step_check(allow_dirty=args.allow_dirty) else 1
 
     with FlowLock("发版流程"):
         return _run(args, started)
@@ -351,7 +352,7 @@ def main() -> int:
 def _run(args, started: float) -> int:
     if not step_sync():
         return 1
-    if not step_check():
+    if not step_check(allow_dirty=args.allow_dirty):
         return 1
     if args.no_restart:
         print("\n    已跳过重启（--no-restart），smoke 可能报版本不一致")

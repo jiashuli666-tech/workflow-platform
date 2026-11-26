@@ -136,7 +136,7 @@ def compile_all(directory: Path) -> list[str]:
     return bad
 
 
-def cmd_check() -> int:
+def cmd_check(allow_dirty: bool = False) -> int:
     print(f"源码目录 {rel(SRC)}")
     print(f"安装包目录 {rel(PAYLOAD)}\n")
 
@@ -225,6 +225,17 @@ def cmd_check() -> int:
         for line in chain:
             print(f"    {line}")
         fail += len(chain)
+
+    print("\n[11] 源码工作区是否干净（有未提交改动，打进包的就是半成品）")
+    dirty = [] if allow_dirty else check_uncommitted_source()
+    if allow_dirty:
+        print("    已跳过（--allow-dirty）——包里的内容不对应任何一次提交，事后查不出来")
+    elif not dirty:
+        print("    OK")
+    else:
+        for line in dirty:
+            print(f"    {line}")
+        fail += len(dirty)
 
     print(f"\n=== 共 {fail} 个阻塞项 ===")
     return 1 if fail else 0
@@ -396,6 +407,41 @@ def check_client_update_chain() -> list[str]:
         f"device_client 代码改过，但 version.json 还是 {current_version}，"
         f"别人的客户端不会更新（把版本号改成 {nxt}）"
     ]
+
+
+def check_uncommitted_source() -> list[str]:
+    """源码目录里有未提交改动：打出来的包里就是「半成品」。
+
+    payload 是从工作区直接复制的，根本不看 git。所以只要有人正在改文件，
+    打包就会把那一刻的中间状态装进安装包——而且体检、单元测试、冒烟全绿，
+    因为它们看的是同一份工作区，谁都不知道包里是什么。
+
+    这个坑真实踩过：九个人共用一个目录，打包时另一个人正在改 accounts.py。
+
+    只查会被打进 payload 的目录。tools/ 和文档改了不影响包，不拦。
+    """
+    if not (ROOT / ".git").exists():
+        return []
+    dirs = ["workflow_console", "workbench_desktop", "device_client", "shared"]
+    try:
+        res = subprocess.run(
+            ["git", "status", "--porcelain", "--", *dirs],
+            cwd=str(ROOT), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=30,
+        )
+    except Exception:
+        return []
+    out = [ln for ln in (res.stdout or "").splitlines() if ln.strip()]
+    if not out:
+        return []
+    lines = [f"{ln[:2].strip() or '??'} {ln[3:]}（未提交）" for ln in out[:20]]
+    if len(out) > 20:
+        lines.append(f"... 还有 {len(out) - 20} 个")
+    lines.append(
+        "先提交（git commit -m \"...\" -- 文件）再打包；确实要用当前状态出包，"
+        "确认后加 --allow-dirty"
+    )
+    return lines
 
 
 def _age_text(seconds: float) -> str:
@@ -618,8 +664,14 @@ def cmd_build() -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description="WorkFlow 发布工具")
     ap.add_argument("cmd", choices=["check", "sync", "build"])
+    ap.add_argument(
+        "--allow-dirty", action="store_true",
+        help="工作区有未提交改动也放行（包里的内容不对应任何提交，慎用）",
+    )
     args = ap.parse_args()
-    return {"check": cmd_check, "sync": cmd_sync, "build": cmd_build}[args.cmd]()
+    if args.cmd == "check":
+        return cmd_check(allow_dirty=args.allow_dirty)
+    return {"sync": cmd_sync, "build": cmd_build}[args.cmd]()
 
 
 if __name__ == "__main__":
