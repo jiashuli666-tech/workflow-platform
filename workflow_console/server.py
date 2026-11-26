@@ -1054,6 +1054,7 @@ class Handler(SimpleHTTPRequestHandler):
                     payload.get("username", ""),
                     payload.get("password", ""),
                     device=self.request_device(),
+                    source=str(self.client_address[0]),
                 )
                 headers = {}
                 session_token = str((result.get("session") or {}).get("token") or "")

@@ -27,11 +27,23 @@ SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
 PRESENCE_TTL_SECONDS = 45
 PBKDF2_ITERATIONS = 260_000
 ACTIVITY_LIMIT = 120
+
+# 登录防爆破：按「账号 + 来源」记录失败，窗口内失败到达阈值就短暂锁定。
+# 记在内存不落盘：重启即清零是可接受的代价，也避免每次失败都写 accounts.json。
+LOGIN_MAX_FAILURES = 10
+LOGIN_FAILURE_WINDOW_SECONDS = 5 * 60
+LOGIN_LOCK_SECONDS = 5 * 60
+# 本机回环豁免，避免把老板在自己机器上锁死。
+LOOPBACK_SOURCES = frozenset({"127.0.0.1", "::1", "localhost"})
+# 命中锁定后最多记这么多条，防止来源伪造地址把内存撑大。
+LOGIN_FAILURE_KEYS_LIMIT = 2000
+
 _LOCK = threading.RLock()
 _SESSIONS: dict[str, dict] = {}
 _PRESENCE: dict[str, dict] = {}
 _ACTIVITY: list[dict] = []
 _SUBSCRIBERS: set[queue.Queue] = set()
+_LOGIN_FAILURES: dict[str, dict] = {}
 
 ROLE_LABELS = {
     "owner": "所有者",
@@ -665,15 +677,101 @@ def me(token: str) -> dict:
         }
 
 
+def _login_failure_key(normalized: str, source: str) -> str:
+    return f"{normalized}|{str(source or '').strip().lower()}"
+
+
+def _login_attempt_state(normalized: str, source: str) -> dict:
+    """取（并在必要时清理）这条「账号 + 来源」的失败记录。"""
+    key = _login_failure_key(normalized, source)
+    now = time.time()
+    item = _LOGIN_FAILURES.get(key)
+    if not item:
+        return {"count": 0, "locked_until": 0.0, "retry_after": 0}
+    locked_until = float(item.get("locked_until") or 0.0)
+    if locked_until > now:
+        return {
+            "count": int(item.get("count") or 0),
+            "locked_until": locked_until,
+            "retry_after": int(locked_until - now) + 1,
+        }
+    # 锁已过期，或窗口内的失败已过时，清掉重来。
+    window_start = float(item.get("window_start") or 0.0)
+    if locked_until or now - window_start > LOGIN_FAILURE_WINDOW_SECONDS:
+        _LOGIN_FAILURES.pop(key, None)
+        return {"count": 0, "locked_until": 0.0, "retry_after": 0}
+    return {
+        "count": int(item.get("count") or 0),
+        "locked_until": 0.0,
+        "retry_after": 0,
+    }
+
+
+def _login_record_failure(normalized: str, source: str) -> dict:
+    """记一次失败，必要时开始锁定。返回记完之后的锁定信息。"""
+    key = _login_failure_key(normalized, source)
+    now = time.time()
+    item = _LOGIN_FAILURES.get(key) or {"count": 0, "window_start": now}
+    window_start = float(item.get("window_start") or now)
+    if now - window_start > LOGIN_FAILURE_WINDOW_SECONDS:
+        item = {"count": 0, "window_start": now}
+    item["count"] = int(item.get("count") or 0) + 1
+    retry_after = 0
+    if item["count"] >= LOGIN_MAX_FAILURES:
+        item["locked_until"] = now + LOGIN_LOCK_SECONDS
+        retry_after = LOGIN_LOCK_SECONDS
+        # 锁定期间从新窗口重新计数，解锁后还有完整额度。
+        item["window_start"] = now
+    if len(_LOGIN_FAILURES) >= LOGIN_FAILURE_KEYS_LIMIT and key not in _LOGIN_FAILURES:
+        # 满了就丢掉最早的一条，宁可少记也别无限膨胀。
+        oldest = min(
+            _LOGIN_FAILURES.items(),
+            key=lambda kv: float(kv[1].get("window_start") or 0.0),
+            default=None,
+        )
+        if oldest:
+            _LOGIN_FAILURES.pop(oldest[0], None)
+    _LOGIN_FAILURES[key] = item
+    return {
+        "count": int(item["count"]),
+        "locked_until": float(item.get("locked_until") or 0.0),
+        "retry_after": retry_after,
+    }
+
+
+def _login_clear_failures(normalized: str, source: str) -> None:
+    _LOGIN_FAILURES.pop(_login_failure_key(normalized, source), None)
+
+
+def reset_login_failures() -> None:
+    """清空全部失败记录（账号被安全重置、或本机手动解锁时用）。"""
+    with _LOCK:
+        _LOGIN_FAILURES.clear()
+
+
 def login(
     username: str,
     password: str,
     device: dict | None = None,
+    source: str = "",
 ) -> dict:
     with _LOCK:
+        normalized = str(username or "").strip().lower()
+        source_key = str(source or "").strip().lower()
+        guard = source_key not in LOOPBACK_SOURCES
+        if guard:
+            state = _login_attempt_state(normalized, source_key)
+            if state["retry_after"]:
+                return {
+                    "ok": False,
+                    "error": (
+                        f"登录失败次数过多，请在 {state['retry_after']} 秒后再试"
+                    ),
+                    "locked": True,
+                    "retry_after": state["retry_after"],
+                }
         store = _load_store()
         owner = _ensure_owner(store)
-        normalized = str(username or "").strip().lower()
         user = next(
             (
                 item
@@ -683,6 +781,9 @@ def login(
             None,
         )
         if not user:
+            # 用户名不存在时同样计数，否则攻击者可以拿这个分支随意试用户名。
+            if guard:
+                _login_record_failure(normalized, source_key)
             return {"ok": False, "error": "用户名或密码不正确"}
         if not user.get("password_hash"):
             if user.get("id") == owner.get("id"):
@@ -697,7 +798,21 @@ def login(
             int(user.get("password_iterations") or PBKDF2_ITERATIONS),
         )
         if not hmac.compare_digest(expected, str(user.get("password_hash") or "")):
+            if guard:
+                state = _login_record_failure(normalized, source_key)
+                if state["retry_after"]:
+                    return {
+                        "ok": False,
+                        "error": (
+                            "登录失败次数过多，请在 "
+                            f"{state['retry_after']} 秒后再试"
+                        ),
+                        "locked": True,
+                        "retry_after": state["retry_after"],
+                    }
             return {"ok": False, "error": "用户名或密码不正确"}
+        if guard:
+            _login_clear_failures(normalized, source_key)
         session = _new_session(user, store, device)
         return {
             "ok": True,
