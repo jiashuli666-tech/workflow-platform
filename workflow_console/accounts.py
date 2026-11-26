@@ -34,6 +34,9 @@ LOGIN_MAX_FAILURES = 10
 LOGIN_FAILURE_WINDOW_SECONDS = 5 * 60
 LOGIN_LOCK_SECONDS = 5 * 60
 # 本机回环豁免，避免把老板在自己机器上锁死。
+# 前提：服务是直连的（server.py 直接 ThreadingHTTPServer 绑定，不经反向代理）。
+# 如果以后在 8898 前面挂了隧道/反向代理，所有请求的来源都会变成 127.0.0.1，
+# 这个豁免就变成了一道后门——届时必须改用校验过的 X-Forwarded-For 再判断。
 LOOPBACK_SOURCES = frozenset({"127.0.0.1", "::1", "localhost"})
 # 命中锁定后最多记这么多条，防止来源伪造地址把内存撑大。
 LOGIN_FAILURE_KEYS_LIMIT = 2000
