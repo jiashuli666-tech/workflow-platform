@@ -6630,6 +6630,39 @@ function activeAgentCount() {
   return count;
 }
 
+// 顶部「N 个后台任务」只给数量，看不出进度。
+// 有批量在跑时改显示「分镜 12/40」，不用点开弹窗才知道卡在哪一集。
+function runningBatchProgress() {
+  const run = state.run;
+  if (!run) return null;
+  const sb = run.storyboard_batch;
+  if (sb?.status === "running") {
+    return {
+      label: "分镜",
+      done: Number(sb.completed) || 0,
+      total: Number(sb.total) || 0,
+      current: sb.current,
+    };
+  }
+  const pv = run.previz_batch;
+  if (pv?.status === "running") {
+    return {
+      label: "预演",
+      done: Number(pv.completed) || 0,
+      total: Number(pv.total) || 0,
+      current: pv.current,
+    };
+  }
+  const process = activeProcess();
+  if (process?.stage === "asset_gen") {
+    const info = assetProgress();
+    if (info?.total) {
+      return { label: "资产", done: info.ready, total: info.total, current: "" };
+    }
+  }
+  return null;
+}
+
 function renderSubtasks() {
   const tasks = subtaskItems();
   const agentCount = activeAgentCount();
@@ -6637,9 +6670,27 @@ function renderSubtasks() {
   const agentEl = $("agent-count");
   const taskEl = $("task-count");
   if (agentEl) agentEl.textContent = String(agentCount);
-  if (taskEl) taskEl.textContent = String(taskCount);
+  const batch = runningBatchProgress();
+  if (taskEl) {
+    taskEl.textContent = batch
+      ? `${batch.done}/${batch.total}`
+      : String(taskCount);
+  }
+  const taskLabel = document.querySelector("#task-trigger .activity-label");
+  if (taskLabel) {
+    taskLabel.textContent = batch ? batch.label : "个后台任务";
+  }
+  const taskTrigger = $("task-trigger");
+  const taskChip = taskTrigger?.querySelector(".activity-chip");
+  if (taskChip) {
+    taskChip.title = batch
+      ? `${batch.label}批量：已完成 ${batch.done}/${batch.total}${
+          batch.current ? `，当前第 ${batch.current} 集` : ""
+        }`
+      : "正在执行的后台任务";
+  }
   $("agent-trigger")?.classList.toggle("has-activity", Boolean(agentCount));
-  $("task-trigger")?.classList.toggle("has-activity", Boolean(taskCount));
+  taskTrigger?.classList.toggle("has-activity", Boolean(taskCount || batch));
   const list = $("subtask-list");
   if (!list) return;
   const summary = `<div class="subtask-summary">
@@ -7063,6 +7114,7 @@ function renderAll(forceScroll = false) {
   renderSidebar();
   renderChat(forceScroll);
   updateComposer();
+  syncComposerOffset();
   syncBatchPolling();
   syncAssetPolling();
   syncHanshuangImportPolling();
@@ -7070,6 +7122,21 @@ function renderAll(forceScroll = false) {
   if (!$("agent-popover").classList.contains("hidden")) renderAgentPopover();
   if (!$("agent-modal").classList.contains("hidden")) renderAgentView();
   state.lastRenderSignature = renderSignature();
+}
+
+// 「下一步」卡片是 sticky 的，底边要刚好落在输入框上方。
+// chat-log 底部本来就留了 124/136px 给输入框，所以常态下不需要额外偏移；
+// 只有输入框长得比那段留白还高（返修条、多行、手机端）才补差值。
+function syncComposerOffset() {
+  const composer = document.querySelector(".composer");
+  const log = $("chat-log");
+  if (!composer || !log) return;
+  const reserved = parseFloat(getComputedStyle(log).paddingBottom) || 0;
+  const offset = Math.max(0, Math.round(composer.offsetHeight + 16 - reserved));
+  const value = `${offset}px`;
+  if (state.composerOffset === value) return;
+  state.composerOffset = value;
+  document.documentElement.style.setProperty("--composer-offset", value);
 }
 
 function syncHanshuangImportPolling() {
@@ -11218,6 +11285,7 @@ document.addEventListener(
 
 window.addEventListener("resize", () => {
   if (iosSelectOpen) positionIosSelectMenu();
+  syncComposerOffset();
 });
 
 const iosSelectObserver = new MutationObserver((mutations) => {
