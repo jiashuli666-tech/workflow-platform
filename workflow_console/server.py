@@ -32,6 +32,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 import actions
 import accounts
 import agent
+import build_info
 import capabilities
 import client_package
 import config
@@ -256,6 +257,8 @@ def build_config_check() -> dict:
     add("剪映草稿", config.JIANYING_DRAFTS.exists(), str(config.JIANYING_DRAFTS))
 
     for key, value in config.CONFIG["paths"].items():
+        if key.startswith("_") or not isinstance(value, str):
+            continue
         add(f"路径 · {key}", Path(value).exists(), str(value))
 
     return {
@@ -540,7 +543,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.wfile.write(body)
             return
         if parsed.path == "/api/health":
-            self.send_json({"ok": True, "now": now_iso()})
+            # 带上这份进程实际跑的代码版本，用来区分「源码 / payload / 旧副本」
+            self.send_json({"ok": True, "now": now_iso(), "build": build_info.summary()})
             return
         if parsed.path == "/api/cloud/status":
             self.send_json({"ok": True, **self.cloud_meta(), "now": now_iso()})
@@ -1593,6 +1597,28 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json({"ok": False, "error": str(exc)}, 500)
             return
 
+        if parsed.path == "/api/pipeline/manual/executor":
+            # 跑某个手点工序的自动执行器（见 workflow_console/executors/）。
+            # 执行成功也不会自动标记完成，要人看过报告后走 /api/pipeline/manual。
+            try:
+                payload = self.read_json_body()
+                options = {
+                    key: payload[key]
+                    for key in ("srt", "action", "draft", "plan", "drafts", "grep", "max_chars", "reset")
+                    if key in payload
+                }
+                self.send_json(
+                    pipeline.run_manual_stage(
+                        payload.get("id", ""),
+                        payload.get("stage", ""),
+                        **options,
+                    )
+                )
+            except Exception as exc:
+                logger.exception("pipeline manual executor failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
         if parsed.path == "/api/pipeline/previz_batch/start":
             try:
                 payload = self.read_json_body()
@@ -2443,6 +2469,8 @@ def main() -> int:
         len(workflows),
     )
     print(f"工作流数量：{len(workflows)}")
+    logger.info("build %s", build_info.one_line())
+    print(f"代码版本：{build_info.one_line()}")
     if args.host in {"0.0.0.0", "::"}:
         print(f"局域网协同地址：{url}")
         print(

@@ -19,29 +19,64 @@ from .base import RunContext, fail, ok, run_tool
 TOOL = Path(__file__).resolve().parent.parent / "tools" / "external" / "check_srt.py"
 
 
+def _candidate_roots(ctx: RunContext) -> list[Path]:
+    """按项目既有约定列出可能放 SRT 的目录。
+
+    实际约定（manju_workspace）：
+        06_字幕/<剧名>/*.srt          字幕主目录
+        05_交付包/<...>/              交付物里也可能带 srt
+    注意流水线 state["paths"] 里**没有** deliver_dir，
+    所以不能只靠 state，要按 MANJU 的目录结构推。
+    """
+    roots: list[Path] = []
+
+    explicit_dir = ctx.options.get("srt_dir") or ctx.options.get("dir")
+    if explicit_dir:
+        roots.append(Path(explicit_dir))
+
+    # 1) 项目里配过的交付目录（projects.json 有，pipeline state 没有）
+    try:
+        projects = json.loads((Path(__file__).resolve().parent.parent / "projects.json").read_text(encoding="utf-8"))
+        for project in projects:
+            if ctx.drama and project.get("name") == ctx.drama:
+                for key in ("deliver_dir",):
+                    value = (project.get("paths") or {}).get(key)
+                    if value:
+                        roots.append(Path(value))
+    except Exception:
+        pass
+
+    # 2) MANJU 标准目录：06_字幕 / 05_交付包
+    storyboard = ctx.path("storyboard_dir")
+    if storyboard and ctx.drama:
+        # storyboard_dir = MANJU/03_分镜脚本/<风格>/<剧名>
+        manju = storyboard
+        for _ in range(3):
+            manju = manju.parent
+        roots.append(manju / "06_字幕" / ctx.drama)
+        roots.append(manju / "05_交付包" / ctx.drama)
+
+    # 3) 兜底：流水线自己记录的目录
+    for key in ("deliver_dir", "storyboard_dir"):
+        p = ctx.path(key)
+        if p:
+            roots.append(p)
+    return roots
+
+
 def _find_srt(ctx: RunContext) -> list[Path]:
     """定位要质检的 SRT。
 
-    优先用调用方指定的路径；否则在剧名相关目录下递归找 .srt。
+    优先用调用方指定的文件路径；否则按目录约定递归找 .srt。
     """
     explicit = ctx.options.get("srt") or ctx.options.get("srt_path")
     if explicit:
         p = Path(explicit)
         return [p] if p.is_file() else []
 
-    roots: list[Path] = []
-    for key in ("deliver_dir", "storyboard_dir", "asset_dir"):
-        p = ctx.path(key)
-        if p and p.exists():
-            roots.append(p)
-    if ctx.drama:
-        storyboard = ctx.path("storyboard_dir")
-        if storyboard:
-            roots.append(storyboard.parent / ctx.drama)
-
     seen: set[Path] = set()
     found: list[Path] = []
-    for root in roots:
+    for root in _candidate_roots(ctx):
         if not root.exists():
             continue
         for item in root.rglob("*.srt"):
@@ -90,9 +125,10 @@ def run(ctx: RunContext) -> dict:
 
     files = _find_srt(ctx)
     if not files:
+        checked = "、".join(str(p) for p in _candidate_roots(ctx))
         return fail(
-            "没有找到 SRT 字幕文件。请用 options.srt 指定路径，"
-            "或确认剧名目录下已导出 .srt。"
+            "没有找到 SRT 字幕文件。已查找：" + (checked or "（没有可用目录）")
+            + "。可以用 options.srt 直接指定某个 .srt 的路径。"
         )
 
     max_chars = ctx.options.get("max_chars")

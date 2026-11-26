@@ -32,6 +32,7 @@ from pathlib import Path
 import actions
 import capabilities
 import config
+import executors
 import hanshuang_import
 import internal_flow
 import model_registry
@@ -1647,6 +1648,52 @@ def set_manual_stage(
         )
     _save(state)
     return {"ok": True, "state": state}
+
+
+def has_executor(stage: str) -> bool:
+    """该工序是否已经有自动执行器（新模块，见 workflow_console/executors/）。"""
+    return executors.has(stage)
+
+
+def list_executors() -> list[dict]:
+    return executors.stages()
+
+
+def run_manual_stage(run_id: str, stage: str, **options) -> dict:
+    """跑一个「手点工序」的自动执行器。
+
+    和 set_manual_stage 的区别：
+    - set_manual_stage 是「人做完了，点一下标记」；
+    - 这里是「让程序先干一遍，把结果记进流水线事件」。
+
+    执行成功**不会**自动把工序标成完成 —— 质检类工序（字幕、配乐）
+    需要人看过报告再决定。要标记完成仍然走 set_manual_stage。
+    """
+    state = _load(run_id)
+    if not state:
+        return {"ok": False, "error": "流水线不存在"}
+    if stage not in MANUAL_STAGE_LABELS:
+        return {"ok": False, "error": "该工序不是人工确认工序"}
+    if not executors.has(stage):
+        return {"ok": False, "error": f"「{MANUAL_STAGE_LABELS[stage]}」还没有接入执行器"}
+
+    label = MANUAL_STAGE_LABELS[stage]
+    result = executors.run(stage, run_id, state, **options)
+
+    message = result.get("message") or (
+        f"「{label}」执行完成。" if result.get("ok") else f"「{label}」执行失败：{result.get('error')}"
+    )
+    _add_event(
+        state,
+        "assistant",
+        message,
+        stage=stage,
+        kind="executor" if result.get("ok") else "error",
+        data={k: v for k, v in result.items() if k in {"action", "files_checked", "all_passed", "error_count", "passed", "ready", "error"}},
+    )
+    _save(state)
+    result["state"] = state
+    return result
 
 
 def _active_pipeline_reason(state: dict) -> str | None:
