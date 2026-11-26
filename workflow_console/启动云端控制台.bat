@@ -1,29 +1,30 @@
 @echo off
-chcp 65001 >nul
+chcp 936 >nul
 setlocal
 cd /d "%~dp0"
 
-set "CLOUD_ADMIN_HOST=0.0.0.0"
-set "CLOUD_ADMIN_PORT=8897"
+set "PORT=8897"
 set "URL=http://127.0.0.1:8897/"
 
-rem ä¼˜å…ˆæœ¬æœº Python312 çš„å…·ä½“è·¯å¾„ï¼šPATH ä¸Šçš„ python å¸¸æ˜¯ WindowsApps ç©ºå£³ï¼Œ
-rem å‘½ä¸­å®ƒä¸ä¼šæŠ¥é”™ï¼Œåªä¼šé™é»˜å¯åŠ¨å¤±è´¥ï¼ŒçŽ°è±¡å°±æ˜¯"åŒå‡»äº†æ²¡ååº”"ã€‚
+rem ÔÆ¶ËÐ­Í¬¿ØÖÆÌ¨Æô¶¯Èë¿Ú
+rem ±¾»ú½âÊÍÆ÷¹Ì¶¨ÓÃ Python 3.12¡£PATH ÉÏµÄ python ¿ÉÄÜÊÇ WindowsApps ¿Õ¿Ç£¬
+rem ÃüÖÐºó²»±¨´í¡¢¾²Ä¬Ê§°Ü£¬ÏÖÏó¾ÍÊÇ"Ë«»÷ÁËÃ»·´Ó¦"¡£
+
 set "PYW="
 if exist "%LOCALAPPDATA%\Programs\Python\Python312\pythonw.exe" set "PYW=%LOCALAPPDATA%\Programs\Python\Python312\pythonw.exe"
 if not defined PYW if exist "%LOCALAPPDATA%\Programs\Python\Launcher\pyw.exe" set "PYW=%LOCALAPPDATA%\Programs\Python\Launcher\pyw.exe"
 if not defined PYW for /f "delims=" %%i in ('where pythonw 2^>nul') do if not defined PYW set "PYW=%%i"
 if not defined PYW (
-    echo [é”™è¯¯] æ²¡æœ‰æ‰¾åˆ° Pythonã€‚è¯·å®‰è£… Python 3.12ï¼Œæˆ–è®¾ç½® WORKFLOW_PYTHONã€‚
+    echo [´íÎó] Ã»ÓÐÕÒµ½ Python£¬ÇëÏÈ°²×° Python 3.12¡£
     pause
     exit /b 1
 )
 
-rem å·²ç»åœ¨è·‘å°±ä¸é‡å¤å¯åŠ¨
-powershell -NoProfile -Command "try { Invoke-WebRequest -UseBasicParsing -Uri '%URL%api/cloud/status' -TimeoutSec 1 | Out-Null; exit 0 } catch { exit 1 }"
+rem ÒÑ¾­ÔÚÅÜ¾Í²»ÖØ¸´Æô¶¯£»Ã»ÅÜ¾ÍÏÈÆð£¬²¢µÈµ½¶Ë¿ÚÕæµÄÄÜÁ¬ÉÏ
+powershell -NoProfile -Command "$ok=$false; try { Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:%PORT%/api/cloud/status' -TimeoutSec 1 -ErrorAction Stop | Out-Null; $ok=$true } catch {}; if ($ok) { exit 0 } else { exit 1 }" >nul 2>&1
 if errorlevel 1 (
-    "%PYW%" "%~dp0start_cloud_admin.py"
-    timeout /t 3 /nobreak >nul
+    start "" "%PYW%" "%~dp0start_cloud_admin.py"
+    powershell -NoProfile -Command "for ($i=0; $i -lt 30; $i++) { try { Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:%PORT%/api/cloud/status' -TimeoutSec 1 -ErrorAction Stop | Out-Null; exit 0 } catch { Start-Sleep -Milliseconds 400 } }; exit 1" >nul 2>&1
 )
 
 set "EDGE=C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
