@@ -39,6 +39,26 @@ git 永远不会提醒「源码改了、安装包里还是旧的」。已经因�
 任何一步不过就停，不会带着问题出包。重启那一步会先检查有没有在跑的流水线任务，
 有的话直接退出不硬停；确实不想重启就加 `--no-restart`。
 
+## 推送推不上去怎么办
+
+这台机器到 GitHub 的 DNS 被污染：`github.com` 会被解析成 `20.6.7.17`、`20.247.166.64`
+这类假地址，`git push` 报 `Failed to connect to github.com port 443` 或
+`Recv failure: Connection was reset`。**这不是仓库坏了，也不是 token 过期，别去折腾凭据。**
+
+用隧道推，它会自动挑一个能连的 GitHub 官方 IP 并转发：
+
+```powershell
+py -3.12 tools/github_tunnel.py push origin main
+py -3.12 tools/github_tunnel.py test      # 只想看哪个 IP 通
+```
+
+TLS 的 SNI 和证书仍是 github.com，不降低安全性。想在别的窗口常驻：
+
+```powershell
+py -3.12 tools/github_tunnel.py serve --port 18443
+git -c http.proxy=http://127.0.0.1:18443 push
+```
+
 ## 架构边界
 
 - `workflow_console/web/`：前端页面。
