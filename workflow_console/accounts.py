@@ -56,6 +56,12 @@ def _load_store() -> dict:
     store.setdefault("owner_id", "")
     store.setdefault("users", [])
     store.setdefault("invites", [])
+    try:
+        if _migrate_phones(store):
+            _save_store(store)
+    except Exception:
+        # 迁移失败不能挡住读取，下次读到再试
+        pass
     return store
 
 
@@ -390,7 +396,76 @@ def _initials(value: str) -> str:
     return text[:2].upper()
 
 
-def _public_user(user: dict) -> dict:
+def _mask_phone(value: str) -> str:
+    """手机号只露头尾，中间打码。空值返回空串。"""
+    text = re.sub(r"\s+", "", str(value or ""))
+    if not text:
+        return ""
+    if len(text) < 5:
+        return "*" * len(text)
+    if len(text) >= 8:
+        return text[:3] + "*" * (len(text) - 7) + text[-4:]
+    return text[:1] + "*" * (len(text) - 2) + text[-1:]
+
+
+def _phone_full(user: dict) -> str:
+    """取回真实手机号；解不开密文时退回打码值。
+
+    只有 Windows 上的 DPAPI 能加密手机号。换到别的系统（或换了 Windows
+    账号）密文解不开，这时返回打码值而不是空串——至少让人看到「这里存过
+    一个号码，只是本机读不出完整值」，比把输入框清空、让人以为没保存过要好。
+    """
+    sealed = str(user.get("phone_sealed") or "")
+    if sealed:
+        value = _dpapi_unprotect(sealed)
+        if value:
+            return value
+    return str(user.get("phone") or "")
+
+
+def _apply_phone(user: dict, value) -> None:
+    """写入手机号：盘上只落「打码值 + DPAPI 密文」，明文不落盘。
+
+    前端把打码后的号码原样传回来时直接忽略——那不是新号码。
+    """
+    phone = str(value or "").strip()[:40]
+    if "*" in phone:
+        return
+    if not phone:
+        user["phone"] = ""
+        user.pop("phone_sealed", None)
+        return
+    user["phone"] = _mask_phone(phone)
+    sealed = _dpapi_protect(phone)
+    if sealed:
+        user["phone_sealed"] = sealed
+    else:
+        user.pop("phone_sealed", None)
+
+
+def _migrate_phones(store: dict) -> bool:
+    """把历史遗留的明文手机号就地迁移成打码值 + 密文。
+
+    老版本 accounts.json 里 phone 是明文，而且会被原样返回给每个登录用户。
+    读取时顺手迁移一次：能加密就加密，加密不了（非 Windows）只保留打码值，
+    绝不让明文继续留在盘上。
+    """
+    changed = False
+    for user in store.get("users") or []:
+        raw = str(user.get("phone") or "")
+        if not raw or "*" in raw:
+            continue
+        user["phone"] = _mask_phone(raw)
+        sealed = _dpapi_protect(raw)
+        if sealed:
+            user["phone_sealed"] = sealed
+        else:
+            user.pop("phone_sealed", None)
+        changed = True
+    return changed
+
+
+def _public_user(user: dict, phone_full: bool = False) -> dict:
     display_name = str(user.get("display_name") or user.get("username") or "我")
     executor_name = str(user.get("executor_name") or display_name).strip() or display_name
     presence = _PRESENCE.get(str(user.get("id") or ""), {})
@@ -408,7 +483,10 @@ def _public_user(user: dict) -> dict:
         ),
         "title": user.get("title", ""),
         "email": user.get("email", ""),
-        "phone": user.get("phone", ""),
+        # 手机号只有本人拿得到完整值；其他人（包括管理员）一律是打码值。
+        "phone": (
+            _phone_full(user) if phone_full else _mask_phone(user.get("phone") or "")
+        ),
         "team_name": user.get("team_name", "我的工作台"),
         "avatar_color": user.get("avatar_color", "#72867a"),
         "online": online,
@@ -541,7 +619,7 @@ def bootstrap(
         if user and session:
             return {
                 "ok": True,
-                "user": _public_user(user),
+                "user": _public_user(user, phone_full=True),
                 "session": session,
                 "requires_login": False,
             }
@@ -560,7 +638,7 @@ def bootstrap(
             session = _new_session(owner, store, device)
             return {
                 "ok": True,
-                "user": _public_user(owner),
+                "user": _public_user(owner, phone_full=True),
                 "session": session,
                 "requires_login": False,
                 "auto_login": True,
@@ -580,7 +658,11 @@ def me(token: str) -> dict:
         user, session = _session_user(token)
         if not user or not session:
             return {"ok": False, "error": "登录已失效", "requires_login": True}
-        return {"ok": True, "user": _public_user(user), "session": session}
+        return {
+            "ok": True,
+            "user": _public_user(user, phone_full=True),
+            "session": session,
+        }
 
 
 def login(
@@ -619,7 +701,7 @@ def login(
         session = _new_session(user, store, device)
         return {
             "ok": True,
-            "user": _public_user(user),
+            "user": _public_user(user, phone_full=True),
             "session": session,
             "requires_login": False,
         }
@@ -727,7 +809,7 @@ def refresh_session(token: str, device: dict | None = None) -> dict:
         _save_sessions()
         return {
             "ok": True,
-            "user": _public_user(user),
+            "user": _public_user(user, phone_full=True),
             "session": new_session,
         }
 
@@ -773,7 +855,6 @@ def update_profile(token: str, payload: dict) -> dict:
                 "username": username,
                 "title": str(payload.get("title") or "").strip()[:40],
                 "email": email[:120],
-                "phone": str(payload.get("phone") or "").strip()[:40],
                 "team_name": str(
                     payload.get("team_name") or "我的工作台"
                 ).strip()[:60]
@@ -782,8 +863,9 @@ def update_profile(token: str, payload: dict) -> dict:
                 "updated_at": _now(),
             }
         )
+        _apply_phone(target, payload.get("phone"))
         _save_store(store)
-        return {"ok": True, "user": _public_user(target)}
+        return {"ok": True, "user": _public_user(target, phone_full=True)}
 
 
 def change_password(
@@ -821,12 +903,23 @@ def change_password(
         target["password_sealed"] = _dpapi_protect(new_password)
         target["updated_at"] = _now()
         _save_store(store)
-        return {"ok": True, "user": _public_user(target)}
+        return {"ok": True, "user": _public_user(target, phone_full=True)}
 
 
 def _normalize_role(role: str, default: str = "editor") -> str:
     value = str(role or default).strip().lower()
     return value if value in ROLE_LABELS and value != "owner" else default
+
+
+def _wants_owner(role) -> bool:
+    """调用方是不是在请求「所有者」这个角色。
+
+    单独拎出来判断，是因为 `_normalize_role()` 会把 owner 改写成默认角色。
+    那是有意的：所有者只能有一个，靠 store["owner_id"] 认人，谁也不能通过
+    「改角色」接口给自己或别人套上 owner。但如果直接让 owner 落进默认分支，
+    接口会返回成功、实际改成编辑，调用方以为生效了 —— 静默失败比报错难查得多。
+    """
+    return str(role or "").strip().lower() == "owner"
 
 
 def _is_manager(user: dict) -> bool:
@@ -923,6 +1016,8 @@ def create_member(
         manager_error = _require_manager(actor)
         if manager_error:
             return {"ok": False, "error": manager_error}
+        if _wants_owner(role):
+            return {"ok": False, "error": "不能通过添加成员创建所有者"}
         normalized_role = _normalize_role(role, "editor")
         if actor.get("role") == "admin" and normalized_role == "admin":
             return {"ok": False, "error": "只有所有者可以添加管理员"}
@@ -971,6 +1066,8 @@ def create_invite(
             return {"ok": False, "error": manager_error}
         # 邀请码角色必须跟随创建时的选择。这里原来写死 "viewer"，
         # 导致选了「编辑」发出去的邀请函仍然是只读。
+        if _wants_owner(role):
+            return {"ok": False, "error": "不能发出所有者邀请码"}
         normalized_role = _normalize_role(role, "editor")
         # 和 create_member / update_member_role 保持一致：管理员不能造管理员。
         # 少了这一条，管理员只要发一个 role="admin" 的邀请码，
@@ -1068,7 +1165,7 @@ def join_with_invite(
         _publish("team", _team_snapshot(store))
         return {
             "ok": True,
-            "user": _public_user(user),
+            "user": _public_user(user, phone_full=True),
             "session": session,
             "requires_login": False,
         }
@@ -1082,6 +1179,13 @@ def update_member_role(token: str, user_id: str, role: str) -> dict:
         manager_error = _require_manager(actor)
         if manager_error:
             return {"ok": False, "error": manager_error}
+        if _wants_owner(role):
+            # 所有者只有一个，由 owner_id 认定。之前这里会静默降成编辑：
+            # 管理员「把自己提成所有者」得到 {"ok": True}，实际是被降级。
+            return {
+                "ok": False,
+                "error": "不能修改所有者身份，当前版本不支持转移所有者",
+            }
         normalized_role = _normalize_role(role, "editor")
         if actor.get("role") == "admin" and normalized_role == "admin":
             return {"ok": False, "error": "只有所有者可以设置管理员"}
@@ -1291,7 +1395,7 @@ def list_team(token: str) -> dict:
         return {
             "ok": True,
             **snapshot,
-            "me": _public_user(user),
+            "me": _public_user(user, phone_full=True),
             "can_manage": can_manage,
             "invites": [
                 _public_invite(item) for item in store.get("invites") or []
