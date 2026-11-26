@@ -205,18 +205,75 @@ def check_apis(client: Client, logged_in: bool, res: Result) -> dict:
     return payloads
 
 
-def check_health(client: Client, res: Result) -> None:
+def check_health(client: Client, res: Result) -> dict:
     print("\n[4] 健康检查")
     status, body = client.get("/api/health")
     data = as_json(body)
     if not isinstance(data, dict):
         res.add("/api/health", False, f"HTTP {status}，非 JSON")
-        return
+        return {}
     res.add("/api/health 返回 ok", status == 200 and bool(data.get("ok")), str(data.get("now", "")))
+    return data
+
+
+def local_head() -> tuple[str, bool]:
+    """本地仓库的当前提交号、工作区是否有未提交改动。读不到就返回空。"""
+    try:
+        import subprocess
+
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+
+        def git(*args: str) -> str:
+            out = subprocess.run(
+                ["git", *args], cwd=str(ROOT), capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=5, creationflags=flags,
+            )
+            return out.stdout.strip() if out.returncode == 0 else ""
+
+        return git("rev-parse", "--short=8", "HEAD"), bool(git("status", "--porcelain", "--untracked-files=no"))
+    except Exception:
+        return "", False
+
+
+def check_build(health: dict, res: Result) -> None:
+    """服务跑的代码是不是当前这份。这是「改了没重启」「跑的是旧副本」的自动探测器。"""
+    print("\n[5] 运行代码版本")
+    build = health.get("build") or {}
+    if not build:
+        res.add("build 信息", True, "服务没报 build（旧版本代码），无法比对", kind="info")
+        return
+    commit = build.get("commit") or ""
+    if not commit:
+        res.add("build 信息", True, f"读不到 git 信息（{build.get('source')}），多半是打包后的 exe", kind="info")
+        return
+    res.add(
+        "服务进程版本",
+        True,
+        f"{build.get('branch')}@{commit} 启动于 {build.get('started_at')}",
+        kind="info",
+    )
+    head, dirty = local_head()
+    if not head:
+        return
+    if commit == head:
+        res.add("与本地 HEAD 一致", True, f"{head}")
+    elif dirty:
+        res.add(
+            "服务版本落后于工作区",
+            True,
+            f"服务跑 {commit}，本地 HEAD {head}（工作区有未提交改动，属正常）",
+            kind="info",
+        )
+    else:
+        res.add(
+            "服务跑的代码不是最新提交",
+            False,
+            f"服务跑 {commit}，本地 HEAD {head} —— 改了代码没重启服务",
+        )
 
 
 def check_auth_posture(payloads: dict, res: Result) -> None:
-    print("\n[5] 鉴权姿态（仅供参考，不算失败）")
+    print("\n[6] 鉴权姿态（仅供参考，不算失败）")
     cloud = payloads.get("/api/cloud/status") or {}
     require = cloud.get("require_auth")
     if require is None:
@@ -252,7 +309,8 @@ def main() -> int:
     check_static(client, res)
     logged_in = try_login(client, args, res)
     payloads = check_apis(client, logged_in, res)
-    check_health(client, res)
+    health = check_health(client, res)
+    check_build(health, res)
     check_auth_posture(payloads, res)
     elapsed = time.time() - started
 
