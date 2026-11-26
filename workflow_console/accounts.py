@@ -972,6 +972,11 @@ def create_invite(
         # 邀请码角色必须跟随创建时的选择。这里原来写死 "viewer"，
         # 导致选了「编辑」发出去的邀请函仍然是只读。
         normalized_role = _normalize_role(role, "editor")
+        # 和 create_member / update_member_role 保持一致：管理员不能造管理员。
+        # 少了这一条，管理员只要发一个 role="admin" 的邀请码，
+        # 让任何人加入就能拿到管理员权限，前面两处拦截形同虚设。
+        if actor.get("role") == "admin" and normalized_role == "admin":
+            return {"ok": False, "error": "只有所有者可以发出管理员邀请码"}
         hours = max(1, min(int(expires_hours or 72), 168))
         uses = max(1, min(int(max_uses or 1), 20))
         code = (
