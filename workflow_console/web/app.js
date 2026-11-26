@@ -6414,6 +6414,13 @@ function card({ status, statusLabel, title, desc, buttons, stats, preview }) {
 function renderChat(forceScroll = false) {
   const log = $("chat-log");
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 140;
+  // 每次都用 innerHTML 重建整段聊天，重建会把「展开的详情」和
+  // 「当前滚动位置」一起冲掉：用户点开质检输出往下看，一次轮询
+  // 就自己收起来、位置也跳了。先记下来，重建后还回去。
+  const prevScroll = log.scrollTop;
+  const openDetails = [...log.querySelectorAll("details")].map(
+    (node) => node.open
+  );
   if (!state.run) {
     log.innerHTML = `<div class="chat-empty" id="chat-empty">
       <h1>拖入剧本</h1>
@@ -6449,7 +6456,14 @@ function renderChat(forceScroll = false) {
     .join("");
   log.innerHTML = `<div class="chat-messages">${items}${pending}${queued}${actionCard()}</div>`;
 
+  if (openDetails.length) {
+    [...log.querySelectorAll("details")].forEach((node, index) => {
+      if (openDetails[index]) node.open = true;
+    });
+  }
+
   if (forceScroll || nearBottom) log.scrollTop = log.scrollHeight;
+  else log.scrollTop = prevScroll;
 }
 
 function renderSignature() {
