@@ -84,6 +84,10 @@ const state = {
   accountLoginRequired: false,
   accountBusy: false,
   envCheck: null,
+  executorBusy: null,
+  executorResults: {},
+  executorBgmAction: "config",
+  executorBgmDraft: "",
   model: localStorage.getItem("pipeline-model") || "workbuddy/auto",
   autoRun: localStorage.getItem("pipeline-auto") === "1",
   collapsed: new Set(),
@@ -6332,6 +6336,119 @@ async function qcOpenReport() {
   }
 }
 
+// 已经接了自动执行器的人工工序（和 pipeline.MANUAL_STAGE_LABELS 对齐）。
+// 只加「自动执行」入口，原来的「标记完成」保留 —— 执行器跑完不会自动
+// 把工序标成完成，质检类要人看过报告再确认。
+const MANUAL_EXECUTORS = {
+  subtitle: "字幕校对",
+  bgm: "配乐 BGM",
+  delivery_pack: "交付包",
+  release: "发布物料索引",
+};
+
+const BGM_ACTIONS = {
+  config: "检查环境",
+  verify: "校验铺满",
+  info: "看时间线",
+  catalog: "看素材库",
+  apply: "写入草稿",
+};
+
+function executorControls(stage) {
+  if (!MANUAL_EXECUTORS[stage.id]) return "";
+  if (stage.id !== "bgm") return "";
+  const action = state.executorBgmAction || "config";
+  return `<div class="executor-controls">
+    <label class="field executor-field">
+      <span>动作</span>
+      <select data-executor-action aria-label="配乐动作">${Object.entries(
+        BGM_ACTIONS
+      )
+        .map(
+          ([value, label]) =>
+            `<option value="${value}"${value === action ? " selected" : ""}>${label}</option>`
+        )
+        .join("")}</select>
+    </label>
+    <label class="field executor-field executor-field-wide">
+      <span>草稿名或路径（校验/看时间线/写入时需要）</span>
+      <input data-executor-draft type="text" autocomplete="off"
+             value="${escapeHtml(state.executorBgmDraft || "")}"
+             placeholder="例如 七零辣妈-01">
+    </label>
+  </div>`;
+}
+
+function executorHighlights(stageId, data) {
+  const lines = [];
+  if (data.error) lines.push(`失败：${data.error}`);
+  if (data.message) lines.push(data.message);
+  if (stageId === "delivery_pack") {
+    const episodes = data.manifest?.episodes || {};
+    const counts = data.manifest?.counts || {};
+    if (episodes.expected) {
+      lines.push(
+        `交付进度：${episodes.finished_found || 0}/${episodes.expected} 集${
+          episodes.gap ? `，缺 ${episodes.gap} 集` : "，已齐"
+        }`
+      );
+    }
+    const countText = Object.entries(counts)
+      .map(([key, value]) => `${key} ${value}`)
+      .join(" · ");
+    if (countText) lines.push(`文件：${countText}`);
+    if (data.manifest?.size_mb) lines.push(`合计 ${data.manifest.size_mb} MB`);
+  } else if (stageId === "release") {
+    if (typeof data.ready_count === "number") {
+      lines.push(`可发布：${data.ready_count}/${data.total || 0} 部`);
+    }
+    for (const item of (data.index?.items || []).slice(0, 6)) {
+      lines.push(
+        `${item.drama || "未命名"} · ${item.verdict || "-"}${
+          item.episodes_found ? ` · ${item.episodes_found} 集` : ""
+        }`
+      );
+    }
+  } else if (stageId === "subtitle") {
+    if (typeof data.all_passed === "boolean") {
+      lines.push(
+        data.all_passed
+          ? "字幕检查全部通过"
+          : `字幕问题 ${data.error_count || 0} 处`
+      );
+    }
+    for (const file of (data.files || []).slice(0, 5)) {
+      if (file.errors?.length) {
+        lines.push(`${file.name || "文件"}：${file.errors.slice(0, 3).join("；")}`);
+      }
+    }
+  } else if (stageId === "bgm") {
+    if (data.passed === true) lines.push("配乐校验通过");
+    if (data.passed === false) lines.push("配乐校验未通过");
+    if (data.ready === true) lines.push("配乐工具环境就绪");
+    if (data.ready === false) lines.push("配乐工具还没配置好草稿目录");
+  }
+  return lines.filter(Boolean).slice(0, 10);
+}
+
+function executorResultBlock(stageId) {
+  const data = state.executorResults?.[stageId];
+  if (!data) return "";
+  const ok = data.ok !== false;
+  const payload = { ...data };
+  delete payload.state;
+  const raw = JSON.stringify(payload, null, 2);
+  const lines = executorHighlights(stageId, data);
+  return `<div class="executor-result ${ok ? "ok" : "bad"}">
+    ${lines
+      .map((line) => `<div class="executor-line">${escapeHtml(line)}</div>`)
+      .join("")}
+    <details class="event-detail"><summary>查看明细</summary><pre>${escapeHtml(
+      raw
+    )}</pre></details>
+  </div>`;
+}
+
 function manualCard(stage, status, detail) {
   if (stage.id === "import_storyboard") {
     return hanshuangStoryboardCard(stage, status, detail);
@@ -6348,16 +6465,28 @@ function manualCard(stage, status, detail) {
   const manual = state.run?.manual_stages?.[stage.id];
   const note = manual?.note ? ` 备注：${manual.note}` : "";
   const deliverable = stage.deliverable ? ` 预期交付：${stage.deliverable}。` : "";
+  const executable = Boolean(MANUAL_EXECUTORS[stage.id]);
+  const busy = state.executorBusy === stage.id;
   const desc =
     status === "done"
       ? `${stage.desc}${deliverable} 已完成。${note}`
-      : `${stage.desc}${deliverable} 执行器尚未接入，可在外部完成后手动标记。${note}`;
+      : executable
+        ? `${stage.desc}${deliverable} 可以点「自动执行」让程序先跑一遍，看过结果再标记完成。${note}`
+        : `${stage.desc}${deliverable} 执行器尚未接入，可在外部完成后手动标记。${note}`;
+  const execButton =
+    executable && status !== "done"
+      ? `<button class="btn primary" data-action="manual-exec" data-stage="${
+          stage.id
+        }"${busy ? " disabled" : ""}>${busy ? "执行中…" : "自动执行"}</button>`
+      : "";
   const buttons =
     status === "done"
       ? `<button class="btn" data-action="manual-reset" data-stage="${stage.id}">撤销完成</button>${
           detail ? `<button class="btn" data-action="clear-focus">返回下一步</button>` : ""
         }`
-      : `<button class="btn primary" data-action="manual-done" data-stage="${stage.id}">标记完成</button>
+      : `${execButton}<button class="btn${
+          executable ? "" : " primary"
+        }" data-action="manual-done" data-stage="${stage.id}">标记完成</button>
         <button class="btn" data-action="manual-note" data-stage="${stage.id}">填写备注并完成</button>${
           detail ? `<button class="btn" data-action="clear-focus">返回下一步</button>` : ""
         }`;
@@ -6367,6 +6496,7 @@ function manualCard(stage, status, detail) {
     title: stage.label,
     desc,
     buttons,
+    preview: `${executorControls(stage)}${executorResultBlock(stage.id)}`,
   });
 }
 
@@ -7460,6 +7590,9 @@ async function loadRun(runId) {
   if (!data.ok) throw new Error(data.error || "流水线不存在");
   state.runId = runId;
   state.run = data.state;
+  // 执行器结果是按工序缓存的，换项目必须清掉，否则会看到上一个项目的报告
+  state.executorResults = {};
+  state.executorBusy = null;
   state.assetPhotoshopSessions = {};
   state.photoshopMissTicks = {};
   state.photoshopSeenRunning = {};
@@ -7905,6 +8038,42 @@ async function setEpisode(episode) {
     return false;
   } catch {
     return false;
+  }
+}
+
+// 跑某个手点工序的自动执行器。执行成功也不会把工序标成完成：
+// 质检类（字幕、配乐）要人看过报告再点「标记完成」。
+async function runManualExecutor(stage) {
+  if (!state.runId) return;
+  const options = {};
+  if (stage === "bgm") {
+    const actionEl = document.querySelector("[data-executor-action]");
+    const draftEl = document.querySelector("[data-executor-draft]");
+    state.executorBgmAction = actionEl?.value || "config";
+    state.executorBgmDraft = draftEl?.value.trim() || "";
+    options.action = state.executorBgmAction;
+    if (state.executorBgmDraft) options.draft = state.executorBgmDraft;
+  }
+  state.executorBusy = stage;
+  renderAll();
+  try {
+    const data = await apiJson("/api/pipeline/manual/executor", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: state.runId, stage, ...options }),
+    });
+    state.executorResults[stage] = data;
+    if (data.state) {
+      state.run = data.state;
+      updateSummaryFromRun();
+    }
+    toast(data.ok ? data.message || "执行完成" : data.error || "执行失败");
+  } catch (error) {
+    state.executorResults[stage] = { ok: false, error: error.message };
+    toast(`执行失败：${error.message}`);
+  } finally {
+    state.executorBusy = null;
+    renderAll(true);
   }
 }
 
@@ -9588,6 +9757,8 @@ function handleAction(action, element) {
       return;
     case "manual-done":
       return void setManualStage(element.dataset.stage, "done");
+    case "manual-exec":
+      return void runManualExecutor(element.dataset.stage);
     case "manual-reset":
       return void setManualStage(element.dataset.stage, "pending");
     case "manual-note": {

@@ -1387,6 +1387,55 @@ body {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.08);
 }
 
+.executor-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 10px;
+}
+
+.executor-field {
+  flex: 0 1 150px;
+}
+
+.executor-field-wide {
+  flex: 1 1 220px;
+}
+
+.executor-field input,
+.executor-field select {
+  font-size: 10px;
+  padding: 6px 8px;
+}
+
+.executor-result {
+  margin: 4px 0 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  font-size: 9px;
+  line-height: 1.75;
+}
+
+.executor-result.ok {
+  border-color: color-mix(in srgb, var(--ok) 30%, var(--line));
+  background: color-mix(in srgb, var(--ok) 6%, transparent);
+}
+
+.executor-result.bad {
+  border-color: color-mix(in srgb, var(--bad) 30%, var(--line));
+  background: color-mix(in srgb, var(--bad) 6%, transparent);
+}
+
+.executor-line {
+  color: var(--text);
+}
+
+.executor-result .event-detail {
+  margin-top: 6px;
+}
+
 .background-run-bar {
   display: flex;
   align-items: center;
