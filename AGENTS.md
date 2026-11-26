@@ -19,9 +19,25 @@
 提交前至少跑一遍：
 
 ```powershell
-py tools/release_check.py check   # 语法、缺失模块、payload 漂移
-py tools/smoke_test.py            # 服务活着、前端与源码一致、鉴权拦截生效
+py -3.12 tools/release_check.py check   # 语法、缺失模块、payload 漂移
+py -3.12 tools/smoke_test.py            # 服务活着、前端与源码一致、跑的是当前提交、鉴权拦截生效
 ```
+
+## 发版
+
+不要手工一步步来，用脚本，它会卡关：
+
+```powershell
+py -3.12 tools/release_flow.py verify    # sync → check → 重启 → 冒烟，日常验证用
+py -3.12 tools/release_flow.py release   # 上面四步 + 打包 EXE 和安装器
+```
+
+为什么必须用脚本：安装包 payload 是手工复制进源码目录的，而且在 `.gitignore` 里，
+git 永远不会提醒「源码改了、安装包里还是旧的」。已经因此出过两次事故——
+装完起不来（缺 7 个文件）、装的是前天的代码。`sync` 这一步不能省。
+
+任何一步不过就停，不会带着问题出包。重启那一步会先检查有没有在跑的流水线任务，
+有的话直接退出不硬停；确实不想重启就加 `--no-restart`。
 
 ## 架构边界
 
