@@ -31,6 +31,7 @@ SRC = ROOT / "workflow_console"
 PAYLOAD = ROOT / "workbench_desktop" / "payload" / "workflow_console"
 PAYLOAD_DIR = ROOT / "workbench_desktop" / "payload"
 BUILD = ROOT / "workbench_desktop_build"
+DEVICE_BUILD = ROOT / "device_client_build"
 
 # 不进安装包的东西
 JUNK_PATTERNS = ("_ui_backup_", "__pycache__")
@@ -221,11 +222,22 @@ ARTIFACTS = (
 def _newest_mtime(root: Path) -> tuple[float, Path | None]:
     """目录里最新的源码文件时间。跳过构建产物和缓存。"""
     best: tuple[float, Path | None] = (0.0, None)
-    skip = {"__pycache__", "payload", "build", "dist", "tests", "archives", "logs", "tools"}
+    # 运行时状态（shell.json、devices.json 这类程序自己会改写的文件）不能算源码改动，
+    # 否则每开一次桌面壳，所有 exe 都会被判成"落后"
+    skip = {
+        "__pycache__", "payload", "build", "dist", "tests", "archives", "logs", "tools",
+        "_C盘数据", "data", "exports", "device_client_build", "workbench_package",
+        "workbench_package_clean", "device_agent_bundle", "_pathfix_backup",
+        "workbench_desktop_build",
+    }
+    skip_names = {"shell.json", "devices.json", "style_presets.json", "storyboard_learning.json",
+                  "accounts.json", "flow_jobs.json", "sessions.json"}
     for path in root.rglob("*"):
         if not path.is_file():
             continue
         if any(part in skip for part in path.parts):
+            continue
+        if path.name in skip_names:
             continue
         if path.suffix.lower() not in {".py", ".js", ".html", ".css", ".json"}:
             continue
@@ -350,6 +362,21 @@ def cmd_build() -> int:
                 "--add-data", f"{PAYLOAD_DIR};payload",
                 "--add-data", f"{BUILD / 'WorkFlowWorkbench.exe'};.",
                 "setup_dialog.py",
+            ],
+        ),
+        (
+            # 给别的电脑连这台工作台用的客户端。以前从来不在这里打，
+            # 结果它永远停在某个旧日期，体检一直报"落后"。
+            "设备客户端 EXE",
+            ROOT / "device_client",
+            [
+                py, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",
+                "--name", "WorkFlowDeviceClient", "--icon", str(icon),
+                "--distpath", str(DEVICE_BUILD), "--workpath", str(DEVICE_BUILD / "build"),
+                "--specpath", str(DEVICE_BUILD),
+                "--add-data", f"{ROOT / 'device_client' / 'config.json'};.",
+                "--add-data", f"{ROOT / 'device_client' / 'version.json'};.",
+                "client_app.py",
             ],
         ),
     ]
