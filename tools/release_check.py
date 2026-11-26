@@ -255,6 +255,14 @@ def cmd_check(allow_dirty: bool = False) -> int:
             print(f"    {line}")
         fail += len(crlf)
 
+    print("\n[14] 桌面快捷方式（只提醒，不阻塞发版）")
+    desk = check_desktop_shortcuts()
+    if not desk:
+        print("    OK")
+    else:
+        for line in desk:
+            print(f"    {line}")
+
     print(f"\n=== 共 {fail} 个阻塞项 ===")
     return 1 if fail else 0
 
@@ -554,6 +562,39 @@ def check_py_line_endings() -> list[str]:
                     f"（{crlf} 行全变，diff 没法 review）——用 newline='\\n' 写文件"
                 )
     return problems
+
+
+def check_desktop_shortcuts() -> list[str]:
+    """桌面快捷方式丢了/指错了。只报警，不阻塞发版。
+
+    这三个图标在桌面上、不在 git 里，今晚「工作流总控台」丢过两次，
+    每次都要等人发现再手工重建。图标坏了不影响安装包内容，所以不算阻塞项；
+    但它直接影响用户「点一下能不能打开」，值得每次都看一眼。
+
+    真正的检查逻辑在 tools/desktop_shortcuts.py，这里只是调用它。
+    """
+    if sys.platform != "win32":
+        return []
+    try:
+        import contextlib
+        import io
+
+        sys.path.insert(0, str(ROOT / "tools"))
+        import desktop_shortcuts as ds
+
+        import win32com.client
+
+        shell = win32com.client.Dispatch("WScript.Shell")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            bad = ds.check(shell, ds.desktop_dir())
+        if not bad:
+            return []
+        lines = [ln.strip() for ln in buf.getvalue().splitlines() if ln.strip()]
+        return lines + ["修：py -3.12 tools/desktop_shortcuts.py fix"]
+    except Exception:
+        # 没装 pywin32、或者读不到桌面，跳过这项，别把体检搞挂
+        return []
 
 
 def _age_text(seconds: float) -> str:
