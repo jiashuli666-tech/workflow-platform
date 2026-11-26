@@ -269,6 +269,18 @@ body {
 .popover-name { font-size: 12px; font-weight: 600; }
 .popover-note { margin-top: 5px; color: var(--muted); font-size: 10px; line-height: 1.5; }
 
+/* 窄屏下把顶部几个按钮收进头像菜单，宽屏不显示这一块 */
+.popover-more {
+  display: none;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.popover-more .popover-action {
+  margin-top: 6px;
+}
+
 .account-card {
   width: min(780px, 94vw);
   max-height: 88vh;
@@ -8051,4 +8063,52 @@ body {
 :root[data-theme] .step.active .step-title,
 :root[data-theme] .step.active:hover .step-title {
   color: var(--ios-blue);
+}
+
+/* ===== 窄屏顶部收纳（放最后，覆盖上面各断点的写法） =====
+   900px 以下顶部按钮太多会横向溢出，头像被挤出屏幕点不到。
+   这里把提示词/风格/文件面板/主题收进头像菜单，宽屏完全不受影响。 */
+@media (max-width: 900px) {
+  .popover-more {
+    display: block;
+  }
+
+  /* 顶部操作区绝对定位在右上角：窄屏下 flex 会把头像挤出屏幕，
+     试过 flex-basis:0 / max-width 都不稳，直接钉死最可靠。 */
+  .topbar {
+    position: relative;
+  }
+
+  .topbar .top-actions {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 20;
+    flex: 0 0 auto;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .topbar .drama-center {
+    flex: 1 1 0;
+    min-width: 0;
+    margin-right: 118px;
+  }
+
+  .top-actions > #prompt-library,
+  .top-actions > #style-anchor,
+  .top-actions > #toggle-viewer,
+  .top-actions > #theme-toggle {
+    display: none !important;
+  }
+
+  /* 头像被挤到边缘时，菜单用固定定位，保证整块都在可视区里 */
+  .topbar .popover {
+    position: fixed;
+    top: 62px;
+    right: 10px;
+    left: auto;
+    width: min(280px, calc(100vw - 20px));
+  }
 }

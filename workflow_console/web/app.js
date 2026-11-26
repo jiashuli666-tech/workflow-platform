@@ -10465,6 +10465,28 @@ $("open-rules").addEventListener("click", async () => {
   }
 });
 
+// 窄屏下顶部那几个按钮收进了头像菜单（宽屏仍然在原位）
+function closeProfilePopover() {
+  $("profile-popover").classList.add("hidden");
+}
+
+$("more-prompts").addEventListener("click", () => {
+  closeProfilePopover();
+  void openPromptLibrary();
+});
+$("more-style").addEventListener("click", () => {
+  closeProfilePopover();
+  void openStyleModal();
+});
+$("more-viewer").addEventListener("click", () => {
+  closeProfilePopover();
+  toggleViewer();
+});
+$("more-theme").addEventListener("click", () => {
+  closeProfilePopover();
+  applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+});
+
 document.addEventListener("click", (event) => {
   if (!event.target.closest("#profile") && !event.target.closest("#profile-popover")) {
     $("profile-popover").classList.add("hidden");
