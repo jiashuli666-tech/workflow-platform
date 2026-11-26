@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import socket
 import subprocess
 import sys
@@ -211,7 +212,16 @@ def cmd_test() -> int:
 
 
 def cmd_push(extra_args: list[str]) -> int:
-    """推送，失败就换一个 IP 重试。单个 IP 时常抖动（Empty reply from server）。"""
+    """推送，失败就换一个 IP 重试。单个 IP 时常抖动（Empty reply from server）。
+
+    2026-11-27 修过两个会把人带沟里的地方：
+    1. 以前任何非零退出码都报「网络整体不稳」。实测连 `--dry-run` 写错位置这种
+       参数错误也会被报成网络问题，让人去等网络、去折腾凭据，方向完全错。
+       现在先分类：凭据 / 参数 / 网络，分别给对应的话。
+    2. 以前只看退出码。有一次前一轮其实已经推上去了，后面几轮因为凭据报错，
+       最后显示「3 个 IP 都没推上去」，实际远程早就一致——白折腾还误导人。
+       现在每次失败后对比本地 HEAD 和 upstream，一致就直接算成功。
+    """
     candidates = []
     for ip in GITHUB_IPS:
         if probe(ip) and ip not in candidates:
@@ -220,27 +230,129 @@ def cmd_push(extra_args: list[str]) -> int:
         print("所有 GitHub IP 都不通，可能是整体网络问题，稍后再试。")
         return 1
 
+    auth = git_auth_args()
     last_rc = 1
+    kind = "network"
     for attempt, ip in enumerate(candidates[:3], 1):
         port = free_port()
         tunnel = Tunnel(ip, port)
         tunnel.start()
         print(f"\n第 {attempt} 次尝试：隧道 127.0.0.1:{port} → {ip}:443")
         try:
-            cmd = ["git", "-c", f"http.proxy=http://127.0.0.1:{port}", "push", *extra_args]
-            rc = subprocess.call(cmd, cwd=str(ROOT))
+            cmd = ["git", "-c", f"http.proxy=http://127.0.0.1:{port}", *auth,
+                   "push", *extra_args]
+            rc, out = run_git(cmd)
         finally:
             time.sleep(0.3)
             tunnel.close()
+
         if rc == 0:
             print("推送成功")
             return 0
-        last_rc = rc
+
+        kind, hint = classify_failure(out)
+        if kind == "auth":
+            # 凭据问题换多少个 IP 都没用，别浪费时间
+            print(f"  失败：{hint}")
+            break
+        if kind == "args":
+            print(f"  失败：{hint}")
+            return rc
         print(f"  这次没成功（退出码 {rc}），换下一个 IP")
         time.sleep(2)
 
-    print(f"\n试了 {min(len(candidates), 3)} 个 IP 都没推上去。多半是网络整体不稳，过几分钟再试。")
+        # 已经推上去了就别再重试：这是「退出码骗人」的兜底
+        if remote_in_sync():
+            print("远程其实已经和本地一致，按成功处理。")
+            return 0
+
+    if remote_in_sync():
+        print("远程其实已经和本地一致，按成功处理。")
+        return 0
+
+    if kind == "auth":
+        print("\n问题在凭据，不是网络。上面第一条建议照着做就行。")
+    else:
+        print(f"\n试了 {min(len(candidates), 3)} 个 IP 都没推上去。多半是网络整体不稳，过几分钟再试。")
     return last_rc
+
+
+def git_auth_args() -> list[str]:
+    """装了 GitHub CLI 就显式指定它当凭据来源。
+
+    本机全局配置里有一条空的 `credential.https://github.com.helper=`，
+    空值会把 helper 列表清掉，git 于是拿不到凭据、报 `could not read Username`。
+    用 -c 在命令行临时补回来，不动用户的全局配置。
+    """
+    gh = shutil.which("gh")
+    if not gh:
+        return []
+    # 路径必须加引号：本机是 `C:\Program Files\GitHub CLI\gh.exe`，带空格，
+    # 不加引号会被 shell 拆成 `C:Program` 去执行（实测报 command not found）。
+    return ["-c", f"credential.https://github.com.helper=!'{gh}' auth git-credential"]
+
+
+def run_git(cmd: list[str]) -> tuple[int, str]:
+    """跑 git，把输出抓回来用于判断失败原因，同时原样打给用户看。"""
+    import os
+
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"  # 卡在交互式输入密码会挂死，直接失败
+    try:
+        res = subprocess.run(
+            cmd, cwd=str(ROOT), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", env=env, timeout=300,
+        )
+    except subprocess.TimeoutExpired:
+        return 124, "git push 超时（5 分钟）"
+    out = (res.stdout or "") + (res.stderr or "")
+    for line in out.splitlines():
+        print(f"    {line}")
+    return res.returncode, out
+
+
+CRED_MARKERS = (
+    "could not read Username", "Authentication failed", "terminal prompts disabled",
+    "Invalid username or password", "Permission to", "403 Forbidden",
+    "Support for password authentication",
+)
+ARG_MARKERS = (
+    "strange pathname", "unknown option", "error: unknown switch",
+    "unrecognized argument", "usage: git",
+)
+
+
+def classify_failure(output: str) -> tuple[str, str]:
+    """把 git 的失败分成三类，给出真正该做的那件事。"""
+    low = output.lower()
+    if any(m.lower() in low for m in CRED_MARKERS):
+        return "auth", (
+            "凭据没读到（不是网络问题）。git 拿不到 GitHub 凭据，换 IP 也没用。\n"
+            "     先跑 gh auth status 看有没有登录；登录了还不行，说明全局配置里的空\n"
+            "     credential.https://github.com.helper= 把 helper 清掉了。"
+        )
+    if any(m.lower() in low for m in ARG_MARKERS):
+        return "args", (
+            "命令参数有误（不是网络问题）。git 不认识传过去的参数，检查一下用法。\n"
+            "     git push 的选项可以直接写在 push 后面，比如 push --force origin main。"
+        )
+    return "network", "网络没通"
+
+
+def remote_in_sync() -> bool:
+    """本地 HEAD 和 upstream 是否已经一致。用来兜住「退出码骗人」。"""
+    try:
+        local = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=str(ROOT),
+            capture_output=True, text=True, timeout=20,
+        ).stdout.strip()
+        up = subprocess.run(
+            ["git", "rev-parse", "@{u}"], cwd=str(ROOT),
+            capture_output=True, text=True, timeout=20,
+        ).stdout.strip()
+        return bool(local) and local == up
+    except Exception:
+        return False
 
 
 def cmd_serve(port: int) -> int:
@@ -264,19 +376,26 @@ def cmd_serve(port: int) -> int:
 
 def main() -> int:
     enable_utf8_console()
+    argv = sys.argv[1:]
+    # push 后面的参数原样交给 git，包括 --force 这种选项。
+    # 以前用 argparse 的 REMAINDER，`push --dry-run` 会被 argparse 当成自己的参数
+    # 直接报错（实测），所以这里先手工切出来。
+    if argv and argv[0] == "push":
+        rest = argv[1:]
+        if rest and rest[0] == "--":
+            rest = rest[1:]
+        return cmd_push(rest)
+
     ap = argparse.ArgumentParser(description="GitHub 推送隧道（绕过 DNS 污染）")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("test", help="探测可用的 GitHub IP")
-    p_push = sub.add_parser("push", help="起隧道并推送")
-    p_push.add_argument("args", nargs=argparse.REMAINDER, help="传给 git push 的参数")
+    sub.add_parser("push", help="起隧道并推送（后面的参数原样给 git push）")
     p_serve = sub.add_parser("serve", help="常驻隧道")
     p_serve.add_argument("--port", type=int, default=18443)
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if args.cmd == "test":
         return cmd_test()
-    if args.cmd == "push":
-        return cmd_push(args.args)
     return cmd_serve(args.port)
 
 
