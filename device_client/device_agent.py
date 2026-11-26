@@ -22,13 +22,6 @@ def report(server: str, token: str, on_log=None) -> bool:
         elif sys.stdout:
             print(message)
 
-    # 没填令牌就别发请求了 —— 服务端只会回一个 403，
-    # 在界面上显示成「HTTP Error 403: Forbidden」，看不出该怎么修。
-    if not str(token or "").strip():
-        log("[提示] 还没有填设备令牌，注册一定失败。"
-            "打开「设置」，把工作台里复制的设备令牌粘进去。")
-        return False
-
     payload = device_scan.scan(force=True)
     device = payload.get("device") or {}
     identity = "|".join(
@@ -80,7 +73,9 @@ def report(server: str, token: str, on_log=None) -> bool:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--server", required=True)
-    parser.add_argument("--token", required=True)
+    # 令牌默认不需要：服务端默认开着免令牌注册（config.json 里
+    # device_require_token 打开时才校验）。命令行不再强制要求。
+    parser.add_argument("--token", default="")
     parser.add_argument("--interval", type=int, default=120)
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()

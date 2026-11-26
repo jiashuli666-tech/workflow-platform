@@ -370,7 +370,7 @@ class ClientWindow:
         server_entry = tk.Entry(fields, bg=PANEL_2, fg=TEXT, insertbackground=TEXT, relief="flat", font=("Microsoft YaHei UI", 10))
         server_entry.insert(0, str(self.config.get("server") or ""))
         server_entry.pack(fill="x", pady=(4, 12), ipady=6)
-        tk.Label(fields, text="设备令牌", bg=BG, fg=MUTED, font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+        tk.Label(fields, text="设备令牌（一般留空即可）", bg=BG, fg=MUTED, font=("Microsoft YaHei UI", 9)).pack(anchor="w")
         token_entry = tk.Entry(fields, bg=PANEL_2, fg=TEXT, insertbackground=TEXT, relief="flat", font=("Microsoft YaHei UI", 10))
         token_entry.insert(0, str(self.config.get("token") or ""))
         token_entry.pack(fill="x", pady=(4, 12), ipady=6)
@@ -388,7 +388,7 @@ class ClientWindow:
                 messagebox.showerror(APP_TITLE, "上报间隔必须是数字。", parent=dialog)
                 return
             if not server or not token:
-                messagebox.showerror(APP_TITLE, "服务器地址和设备令牌不能为空。", parent=dialog)
+                messagebox.showerror(APP_TITLE, "服务器地址不能为空。", parent=dialog)
                 return
             self.config["server"] = server
             self.config["token"] = token
