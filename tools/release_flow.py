@@ -6,21 +6,23 @@
 所以 git 永远不会提醒你「源码改了、安装包里还是旧的」。已经因此出过两次事故：
 装完起不来、装的是前天的代码。规矩写在文档里没人看，所以做成脚本。
 
-五个步骤，任何一步不过就停，不会带着问题上线：
+六个步骤，任何一步不过就停，不会带着问题上线：
 
     1. sync    源码 -> 安装包 payload（清垃圾、补缺失）
     2. check   语法 / 缺失模块 / 源码与 payload 漂移 / 垃圾文件，必须 0 阻塞
     3. restart 重启 8898，让服务跑上新代码
     4. smoke   冒烟测试：服务活着、前端与源码一致、跑的是当前提交、鉴权拦截生效
     5. build   打包 EXE + 安装器 + 刷新更新清单
+    6. gui     真的启动打好的两个 exe，确认界面渲染出来了（只有 release 跑）
 
 用法：
 
     py -3.12 tools/release_flow.py verify     # 1~4，只验证不打包（日常用这个）
-    py -3.12 tools/release_flow.py release    # 1~5，完整出包
+    py -3.12 tools/release_flow.py release    # 1~6，完整出包
     py -3.12 tools/release_flow.py check      # 只跑第 2 步
 
     --no-restart   跳过重启（服务不想被打断时用，但 smoke 会提示版本不一致）
+    --no-gui       打包后不启动 exe 验证界面（会短暂弹出窗口）
     --base URL     smoke 用的服务地址
 
 注意：restart 会短暂中断正在使用工作台的人。脚本会在停之前检查有没有在跑的流水线任务，
@@ -219,18 +221,96 @@ def step_gui() -> bool:
     """打完包真的启动一次，确认界面能打开。
 
     这一步是今晚最缺的：语法、测试、接口全绿，但 exe 双击可能根本打不开。
-    只有真的启动它、看到窗口里有内容，才算数。会短暂弹出一个窗口，验完自动关。
+    只有真的启动它、看到窗口里有内容，才算数。会短暂弹出窗口，验完自动关。
+    两个 exe 都要验——设备客户端是给别人电脑用的，坏了在老板这台看不出来。
     """
-    step("6 启动桌面壳验证界面（会弹出窗口，约 15 秒后自动关闭）")
-    rc = subprocess.run(
-        [sys.executable, str(TOOLS / "verify_exe.py")],
-        cwd=str(ROOT),
-    ).returncode
-    if rc != 0:
-        bad("exe 打不开或界面没渲染，不要发布")
-        return False
+    step("6 启动打好的 exe 验证界面（会弹出窗口，每个约 15 秒后自动关闭）")
+    targets = (
+        ("workbench_desktop_build/WorkFlowWorkbench.exe", "WorkFlow 工作台"),
+        ("device_client_build/WorkFlowDeviceClient.exe", "设备客户端"),
+    )
+    for exe, title in targets:
+        print(f"\n>>> {Path(exe).name}")
+        res = subprocess.run(
+            [sys.executable, str(TOOLS / "verify_exe.py"),
+             "--exe", exe, "--title", title],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        # 把子进程输出打回日志：发版记录里要留下「窗口多大、内容丰富度多少」的证据
+        for line in (res.stdout or "").splitlines():
+            print(f"    {line}")
+        if res.returncode != 0:
+            for line in (res.stderr or "").splitlines():
+                print(f"    {line}")
+            bad(f"{Path(exe).name} 打不开或界面没渲染，不要发布")
+            return False
     ok()
     return True
+
+
+LOCK = ROOT / ".release_flow.lock"
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        out = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            capture_output=True, text=True, timeout=10,
+        ).stdout
+        return str(pid) in (out or "")
+    except Exception:
+        return False
+
+
+class FlowLock:
+    """同一时间只允许一个人跑发版流程。
+
+    九个 agent 共用一个目录，两个人同时 release 会同时写同一批 exe，
+    打包中途被对方覆盖，最后得到「清单哈希和 exe 对不上」的怪包。
+    这个已经真实发生过一次（读清单的几秒内 exe 时间戳就变了）。
+
+    用 .release_flow.lock 占位，内容写 PID。占位进程已经死了就自动接管，
+    不会因为上次崩溃把所有人永久锁在门外。
+    """
+
+    def __init__(self, what: str = "发版流程") -> None:
+        self.what = what
+        self.held = False
+
+    def __enter__(self) -> "FlowLock":
+        for _ in range(2):
+            try:
+                fd = os.open(str(LOCK), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, str(os.getpid()).encode())
+                os.close(fd)
+                self.held = True
+                return self
+            except FileExistsError:
+                try:
+                    old = int(LOCK.read_text().strip() or "0")
+                except Exception:
+                    old = 0
+                if old and _pid_alive(old):
+                    raise SystemExit(
+                        f"另一个人正在跑{self.what}（PID {old}），等它跑完再来。\n"
+                        f"确认是卡死的残留，就删掉 {LOCK}"
+                    )
+                try:
+                    LOCK.unlink()
+                except OSError:
+                    pass
+        raise SystemExit(f"拿不到锁：{LOCK}")
+
+    def __exit__(self, *exc) -> None:
+        if self.held:
+            try:
+                LOCK.unlink()
+            except OSError:
+                pass
 
 
 def main() -> int:
@@ -248,6 +328,11 @@ def main() -> int:
     if args.cmd == "check":
         return 0 if step_check() else 1
 
+    with FlowLock("发版流程"):
+        return _run(args, started)
+
+
+def _run(args, started: float) -> int:
     if not step_sync():
         return 1
     if not step_check():

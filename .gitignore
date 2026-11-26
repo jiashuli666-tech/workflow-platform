@@ -83,3 +83,6 @@ secrets.json
 .idea/
 Thumbs.db
 desktop.ini
+
+# 发版流程的互斥锁（运行时生成）
+.release_flow.lock
