@@ -58,5 +58,6 @@ def run(stage: str, run_id: str, state: dict, **options) -> dict:
 from . import srt_check as _srt_check  # noqa: E402,F401
 from . import bgm as _bgm  # noqa: E402,F401
 from . import delivery_pack as _delivery_pack  # noqa: E402,F401
+from . import release as _release  # noqa: E402,F401
 
 __all__ = ["register", "has", "stages", "run", "RunContext", "ok", "fail", "run_tool"]
