@@ -198,8 +198,91 @@ def cmd_check() -> int:
     print("\n[7] 版本管理")
     print("    OK" if (ROOT / ".git").exists() else "    不是 git 仓库，改动无法回滚")
 
+    print("\n[8] 构建物新鲜度（安装包里的 exe 是不是最新代码）")
+    stale = check_artifacts()
+    if not stale:
+        print("    OK")
+    else:
+        for line in stale:
+            print(f"    {line}")
+
     print(f"\n=== 共 {fail} 个阻塞项 ===")
     return 1 if fail else 0
+
+
+# exe -> 它对应的源码入口目录（改动这些目录就该重新打包）
+ARTIFACTS = (
+    ("workbench_desktop_build", "WorkFlowWorkbench.exe", "workbench_desktop"),
+    ("workbench_desktop_build", "WorkFlowWorkbenchSetup.exe", "workbench_desktop"),
+    ("device_client_build", "WorkFlowDeviceClient.exe", "device_client"),
+)
+
+
+def _newest_mtime(root: Path) -> tuple[float, Path | None]:
+    """目录里最新的源码文件时间。跳过构建产物和缓存。"""
+    best: tuple[float, Path | None] = (0.0, None)
+    skip = {"__pycache__", "payload", "build", "dist", "tests", "archives", "logs", "tools"}
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        if any(part in skip for part in path.parts):
+            continue
+        if path.suffix.lower() not in {".py", ".js", ".html", ".css", ".json"}:
+            continue
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        if mtime > best[0]:
+            best = (mtime, path)
+    return best
+
+
+def _age_text(seconds: float) -> str:
+    if seconds < 3600:
+        return f"{int(seconds // 60)} 分钟"
+    if seconds < 86400:
+        return f"{seconds / 3600:.1f} 小时"
+    return f"{seconds / 86400:.1f} 天"
+
+
+def check_artifacts() -> list[str]:
+    """对比 exe 的构建时间和源码最新改动时间。
+
+    只报告，不计入阻塞项：开发期天天如此，真要出包时 build 会重新打包。
+    但只要落后，就说明「现在这个安装包装的不是最新代码」——这条以前没人查得出来。
+    """
+    import time as _time
+
+    lines: list[str] = []
+    # 业务代码和壳代码都算：安装包里两者都有，任何一个变了就该重打包
+    code_mtime, code_file = _newest_mtime(ROOT)
+    code_when = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(code_mtime)) if code_mtime else ""
+
+    for folder, exe_name, _src_dir in ARTIFACTS:
+        exe = ROOT / folder / exe_name
+        if not exe.exists():
+            lines.append(f"{exe_name}: 尚未构建（{folder} 下没有这个文件）")
+            continue
+        exe_mtime = exe.stat().st_mtime
+        built = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(exe_mtime))
+        if code_mtime > exe_mtime + 60:
+            gap = _age_text(code_mtime - exe_mtime)
+            name = code_file.relative_to(ROOT) if code_file else "源码"
+            lines.append(
+                f"{exe_name}: 落后 {gap}（建于 {built}，之后 {name} 改到 {code_when}）"
+                f" —— 装这个包得不到最新代码"
+            )
+        else:
+            lines.append(f"{exe_name}: 最新（建于 {built}）")
+
+    # payload 里那份 exe 必须和 build 出来的是同一个，否则安装包塞的是旧壳
+    payload_exe = ROOT / "workbench_desktop" / "payload" / "WorkFlowWorkbench.exe"
+    build_exe = ROOT / "workbench_desktop_build" / "WorkFlowWorkbench.exe"
+    if payload_exe.exists() and build_exe.exists():
+        if sha(payload_exe) != sha(build_exe):
+            lines.append("payload 里的 WorkFlowWorkbench.exe 和构建目录的不是同一个文件")
+    return lines
 
 
 def cmd_sync() -> int:

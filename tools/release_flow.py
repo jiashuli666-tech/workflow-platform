@@ -247,6 +247,17 @@ def main() -> int:
     print(f"全部通过，耗时 {time.time() - started:.0f}s")
     if args.cmd == "verify":
         print("这是验证模式，没有打包。要出包用 release。")
+        try:
+            import release_check
+
+            stale = release_check.check_artifacts()
+            if any("落后" in line for line in stale):
+                print("\n注意：源码已验证，但安装包里的 exe 是旧的：")
+                for line in stale:
+                    print(f"  {line}")
+                print("  要更新安装包，跑：py -3.12 tools/release_flow.py release")
+        except Exception:
+            pass
     return 0
 
 
