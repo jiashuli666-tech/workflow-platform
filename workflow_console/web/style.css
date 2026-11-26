@@ -1448,6 +1448,20 @@ body {
   margin-top: 6px;
 }
 
+.executor-output {
+  max-height: 180px;
+  margin: 6px 0 0;
+  overflow: auto;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-family: Consolas, "Cascadia Code", monospace;
+  font-size: 8px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
 .background-run-bar {
   display: flex;
   align-items: center;

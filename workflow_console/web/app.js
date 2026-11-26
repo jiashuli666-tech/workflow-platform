@@ -88,6 +88,7 @@ const state = {
   executorResults: {},
   executorBgmAction: "config",
   executorBgmDraft: "",
+  executorVideoDraft: "",
   model: localStorage.getItem("pipeline-model") || "workbuddy/auto",
   autoRun: localStorage.getItem("pipeline-auto") === "1",
   collapsed: new Set(),
@@ -6342,6 +6343,7 @@ async function qcOpenReport() {
 const MANUAL_EXECUTORS = {
   subtitle: "字幕校对",
   bgm: "配乐 BGM",
+  video_split: "视频分集",
   delivery_pack: "交付包",
   release: "发布物料索引",
 };
@@ -6356,6 +6358,16 @@ const BGM_ACTIONS = {
 
 function executorControls(stage) {
   if (!MANUAL_EXECUTORS[stage.id]) return "";
+  if (stage.id === "video_split") {
+    return `<div class="executor-controls">
+    <label class="field executor-field executor-field-wide">
+      <span>剪映草稿名（草稿目录里的文件夹名）</span>
+      <input data-executor-draft type="text" autocomplete="off"
+             value="${escapeHtml(state.executorVideoDraft || "")}"
+             placeholder="例如 11月25日">
+    </label>
+  </div>`;
+  }
   if (stage.id !== "bgm") return "";
   const action = state.executorBgmAction || "config";
   return `<div class="executor-controls">
@@ -6427,6 +6439,13 @@ function executorHighlights(stageId, data) {
     if (data.passed === false) lines.push("配乐校验未通过");
     if (data.ready === true) lines.push("配乐工具环境就绪");
     if (data.ready === false) lines.push("配乐工具还没配置好草稿目录");
+  } else if (stageId === "video_split") {
+    if (typeof data.cut_count === "number") lines.push(`切点：${data.cut_count} 条`);
+    if (typeof data.comfort_zone === "number") {
+      lines.push(`舒适带：${data.comfort_zone} 条`);
+    }
+    if (data.apply === true) lines.push("已写入副本草稿（原稿未改）");
+    if (data.apply === false) lines.push("只算了切点，草稿没动");
   }
   return lines.filter(Boolean).slice(0, 10);
 }
@@ -6439,10 +6458,15 @@ function executorResultBlock(stageId) {
   delete payload.state;
   const raw = JSON.stringify(payload, null, 2);
   const lines = executorHighlights(stageId, data);
+  const output =
+    stageId === "video_split" && data.output
+      ? `<pre class="executor-output">${escapeHtml(data.output)}</pre>`
+      : "";
   return `<div class="executor-result ${ok ? "ok" : "bad"}">
     ${lines
       .map((line) => `<div class="executor-line">${escapeHtml(line)}</div>`)
       .join("")}
+    ${output}
     <details class="event-detail"><summary>查看明细</summary><pre>${escapeHtml(
       raw
     )}</pre></details>
@@ -6477,14 +6501,23 @@ function manualCard(stage, status, detail) {
     executable && status !== "done"
       ? `<button class="btn primary" data-action="manual-exec" data-stage="${
           stage.id
-        }"${busy ? " disabled" : ""}>${busy ? "执行中…" : "自动执行"}</button>`
+        }"${busy ? " disabled" : ""}>${
+          busy ? "执行中…" : stage.id === "video_split" ? "试算切点" : "自动执行"
+        }</button>`
+      : "";
+  // 视频分集的写入会复制草稿并改它，不可逆：单独一个按钮 + 二次确认
+  const applyButton =
+    stage.id === "video_split" && status !== "done"
+      ? `<button class="btn" data-action="manual-exec-apply" data-stage="video_split"${
+          busy ? " disabled" : ""
+        }>写入草稿…</button>`
       : "";
   const buttons =
     status === "done"
       ? `<button class="btn" data-action="manual-reset" data-stage="${stage.id}">撤销完成</button>${
           detail ? `<button class="btn" data-action="clear-focus">返回下一步</button>` : ""
         }`
-      : `${execButton}<button class="btn${
+      : `${execButton}${applyButton}<button class="btn${
           executable ? "" : " primary"
         }" data-action="manual-done" data-stage="${stage.id}">标记完成</button>
         <button class="btn" data-action="manual-note" data-stage="${stage.id}">填写备注并完成</button>${
@@ -8043,9 +8076,9 @@ async function setEpisode(episode) {
 
 // 跑某个手点工序的自动执行器。执行成功也不会把工序标成完成：
 // 质检类（字幕、配乐）要人看过报告再点「标记完成」。
-async function runManualExecutor(stage) {
+async function runManualExecutor(stage, extra = {}) {
   if (!state.runId) return;
-  const options = {};
+  const options = { ...extra };
   if (stage === "bgm") {
     const actionEl = document.querySelector("[data-executor-action]");
     const draftEl = document.querySelector("[data-executor-draft]");
@@ -8053,6 +8086,14 @@ async function runManualExecutor(stage) {
     state.executorBgmDraft = draftEl?.value.trim() || "";
     options.action = state.executorBgmAction;
     if (state.executorBgmDraft) options.draft = state.executorBgmDraft;
+  } else if (stage === "video_split") {
+    const draftEl = document.querySelector("[data-executor-draft]");
+    state.executorVideoDraft = draftEl?.value.trim() || "";
+    if (!state.executorVideoDraft) {
+      toast("先填剪映草稿名（草稿目录里的文件夹名）");
+      return;
+    }
+    options.draft = state.executorVideoDraft;
   }
   state.executorBusy = stage;
   renderAll();
@@ -8062,6 +8103,13 @@ async function runManualExecutor(stage) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: state.runId, stage, ...options }),
     });
+    // 服务端只转发白名单里的参数；如果 apply 被吞了，会静默变成只算切点。
+    // 这种「看起来成功、其实没写」的假成功必须显式报出来。
+    if (options.apply && data.ok && data.apply !== true) {
+      data.ok = false;
+      data.error =
+        "写入没有生效：服务端没有把 apply 参数传给执行器（需要把 apply 加入参数白名单）。本次只算了切点，草稿没被修改。";
+    }
     state.executorResults[stage] = data;
     if (data.state) {
       state.run = data.state;
@@ -9759,6 +9807,14 @@ function handleAction(action, element) {
       return void setManualStage(element.dataset.stage, "done");
     case "manual-exec":
       return void runManualExecutor(element.dataset.stage);
+    case "manual-exec-apply": {
+      const confirmed = window.confirm(
+        "这一步会复制一份剪映草稿（原名 + _分集），再往副本里写透明轨。\n" +
+          "原稿只读不动，但副本会占几 GB 空间，而且不可撤销。\n\n确定继续吗？"
+      );
+      if (!confirmed) return;
+      return void runManualExecutor(element.dataset.stage, { apply: true });
+    }
     case "manual-reset":
       return void setManualStage(element.dataset.stage, "pending");
     case "manual-note": {
