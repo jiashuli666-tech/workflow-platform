@@ -111,6 +111,13 @@ git -c http.proxy=http://127.0.0.1:18443 push
 - 不读取或改写寒霜数据库、剪映草稿、WorkBuddy 凭据、激活文件、API Key、设备指纹。
 - 不把真实密钥、激活码、密码写入源码、文档或日志。
 - 不在产品代码中提供任意 shell/命令执行入口。
+- **本机回环自动登录只在「直连」时成立。** `accounts.resolve_client_source()` 统一解析来源：
+  请求带 `X-Forwarded-For` / `X-Real-IP` / `Forwarded` 任一，来源记为 `proxy:<原始来源>`，
+  永远不算回环，`bootstrap` 不会自动登录成所有者，登录失败也照常计数锁定。
+  服务前面挂了 nginx / frp / Tailscale funnel / cloudflared 时，这就是唯一的防线——
+  **别再把 `is_local` 写成 `client_address in {"127.0.0.1", "::1"}`**，那等于把外网当本机。
+  想彻底关掉本机自动登录（多人共用一台机器时），启动前设 `WORKFLOW_TRUST_LOOPBACK=0`。
+  回归测试：`py -3.12 -m unittest tests.test_proxy_loopback -v`（含端到端子进程场景）。
 
 ## 迁移后的旧路径
 
