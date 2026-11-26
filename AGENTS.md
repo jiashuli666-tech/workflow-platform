@@ -8,6 +8,21 @@
 2. 默认只修改源码目录：`workflow_console/`、`workbench_desktop/`、`device_client/`、`device_agent_bundle/`、`shared/`。
 3. 不直接修改构建产物：`workbench_desktop_build/`、`device_client_build/`、`workbench_package/`、`workbench_package_clean/`、`archives/`。需要更新时从源码重新构建。
 
+## 多人协作规矩（老板 2026-11-26 拍板：方案 B）
+
+多个 Agent 同时在这一个工作区里干活，以下三条是硬规矩，违反过的已经出过事故（提交被切到别的分支、文件从 main 消失）。
+
+1. **只在 `main` 上改，不许切分支。** 不执行 `git checkout -b`、`git switch`、`git stash` 后切走。要开分支必须先经老板同意。
+2. **按文件分人，不按功能分。** 动手前在群里说清自己要改哪几个文件。`pipeline.py`、`server.py`、`app.js` 各自只归一个人；其他人一律新建独立模块，由这三个人挂接口。
+3. **改完立刻提交推送。** 一个小改动一个提交，`git add` 只加自己改的文件（别用 `git add -A`，会把别人的半成品卷进去）。推不上去就重试，不要留在本地过夜。
+
+提交前至少跑一遍：
+
+```powershell
+py tools/release_check.py check   # 语法、缺失模块、payload 漂移
+py tools/smoke_test.py            # 服务活着、前端与源码一致、鉴权拦截生效
+```
+
 ## 架构边界
 
 - `workflow_console/web/`：前端页面。
