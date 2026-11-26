@@ -85,6 +85,19 @@ py -3.12 tools/github_tunnel.py serve --port 18443
 git -c http.proxy=http://127.0.0.1:18443 push
 ```
 
+`git push` 的选项可以直接写在后面（`push --force origin main`）。
+
+**它会告诉你失败到底是哪一类**，别一律当成网络问题：
+
+| 提示 | 真实原因 | 该做什么 |
+|---|---|---|
+| 凭据没读到 | git 拿不到 GitHub 凭据 | `gh auth status`；登录了还不行，就是全局配置里那条空的 `credential.https://github.com.helper=` 把 helper 清掉了（脚本已用 `-c` 临时补回，不用改全局配置） |
+| 命令参数有误 | 参数写错，跟网络无关 | 看 git 的 usage，改参数 |
+| 网络没通 | 真的连不上 | 换 IP 重试或等一会 |
+
+还有一条兜底：**每次失败后会对比本地 HEAD 和 upstream，一致就直接算成功**。
+以前只看退出码，明明已经推上去了还报「3 个 IP 都没推上去」，白折腾还误导人。
+
 ## 架构边界
 
 - `workflow_console/web/`：前端页面。
