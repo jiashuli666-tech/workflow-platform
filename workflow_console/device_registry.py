@@ -9,6 +9,7 @@ import secrets
 import time
 from pathlib import Path
 
+import config
 import device_scan
 
 
@@ -29,7 +30,24 @@ def agent_token() -> str:
     return value
 
 
+def require_token() -> bool:
+    """设备接口是否需要令牌。
+
+    默认**不需要** —— 开箱即用，把工作台发给别人时不用先要一个令牌
+    才能下载客户端、注册设备。这是老板 2026-11-27 定的。
+
+    想锁住就在 config.json 顶层加一行 "device_require_token": true，
+    适合把服务暴露到局域网/公网、又不想让人随便往设备列表里塞条目时用。
+    """
+    try:
+        return bool(config.CONFIG.get("device_require_token"))
+    except Exception:
+        return False
+
+
 def check_token(value: str) -> bool:
+    if not require_token():
+        return True
     return bool(value) and secrets.compare_digest(value, agent_token())
 
 
