@@ -12,6 +12,7 @@ import sys
 import urllib.error
 import urllib.request
 
+import accounts
 import config
 
 
@@ -193,6 +194,83 @@ def command_password(args: argparse.Namespace) -> None:
     print("登录密码已设置")
 
 
+def _ask_password(label: str) -> str:
+    """读一个密码。
+
+    有真实终端时用 getpass（不回显，避免旁人看到）；
+    没有终端（管道 / CI / 自动化脚本）时退回 input，否则会直接挂住 ——
+    getpass 在没有控制台的环境里读不到管道输入。
+    """
+    if sys.stdin is not None and sys.stdin.isatty():
+        return getpass.getpass(label)
+    print(f"{label}（非交互环境，输入会回显）")
+    return input()
+
+
+def _service_is_running(port: int) -> bool:
+    """只探端口，不问 HTTP 鉴权 —— 这里只需要知道服务是否活着。"""
+    import socket
+
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def command_reset_password(args: argparse.Namespace) -> None:
+    """离线重置所有者密码。绕过所有鉴权，只给命令行用。
+
+    为什么需要它：login() 要密码、change_password() 要登录态，
+    team_cli 每个命令都先 login —— 忘了密码就永久锁死。
+    这是开源产品不能接受的行为。
+    """
+    print()
+    print("=" * 62)
+    print("  离线重置所有者密码")
+    print("=" * 62)
+    print("  这一步 **不需要登录、不经过任何鉴权**。")
+    print("  只有能在这台机器上打开命令行的人才做得到。")
+    print("  凭据文件：%s" % accounts.ACCOUNTS_FILE)
+    print("=" * 62)
+    print()
+
+    confirm = input("确认继续？输入 yes 继续，其它任意键取消: ").strip().lower()
+    if confirm != "yes":
+        raise SystemExit("已取消，未做任何修改")
+
+    new_password = _ask_password("新密码（至少 8 位）: ")
+    confirm_password = _ask_password("再次输入新密码: ")
+    if new_password != confirm_password:
+        raise SystemExit("两次输入不一致，未做任何修改")
+    if len(new_password) < 8:
+        raise SystemExit("新密码至少 8 位，未做任何修改")
+
+    result = accounts.offline_reset_owner_password(new_password)
+    if not result.get("ok"):
+        raise SystemExit(result.get("error") or "重置失败")
+
+    print()
+    print("密码已重置：账号 %s" % result.get("username"))
+    print("  已清理旧会话：%d 个" % int(result.get("removed_sessions") or 0))
+    print("  已解除该账号的登录锁定")
+    print()
+
+    # 服务在跑时，内存里还留着旧 token，必须重启才能彻底作废
+    running = _service_is_running(config.PORT)
+    if running and result.get("restart_required"):
+        print("!" * 62)
+        print("  服务正在运行（端口 %s），它内存里可能还持有旧会话。" % config.PORT)
+        print("  请重启服务，让旧会话彻底失效：")
+        print("      py -3.12 tools\release_flow.py verify")
+        print("!" * 62)
+        print()
+        print("  （注意：release_flow 会先检查有无流水线在跑，不会硬停）")
+    else:
+        print("服务未在运行，下次启动即生效。")
+    print()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="工作台云端协同管理")
     parser.add_argument(
@@ -240,6 +318,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     password_parser = subparsers.add_parser("password", help="设置当前账号密码")
     password_parser.set_defaults(func=command_password)
+
+    reset_parser = subparsers.add_parser(
+        "reset-password",
+        help="离线重置所有者密码（忘记密码时用，不需要登录）",
+    )
+    reset_parser.set_defaults(func=command_reset_password)
     return parser
 
 

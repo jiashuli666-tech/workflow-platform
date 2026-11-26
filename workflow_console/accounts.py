@@ -863,6 +863,115 @@ def owner_has_password() -> bool:
         return bool(owner.get("password_hash"))
 
 
+def offline_reset_owner_password(new_password: str) -> dict:
+    """离线重置所有者密码。**绕过所有鉴权**，只给命令行用。
+
+    为什么需要它
+    ------------
+    login() 需要密码，change_password() 需要登录态，team_cli 的每个命令
+    都先走 login()。所以密码一旦忘记，没有任何可操作的找回路径 ——
+    对开源出去的产品来说这是不可接受的（用户永久锁死）。
+
+    安全性
+    ------
+    能在这台机器上执行命令的人，本来就能直接编辑 accounts.json、
+    改服务端源码、或把整个目录拷走。这个函数没有扩大攻击面，
+    只是把「必须手写脚本算 PBKDF2」变成一条命令，让操作可追溯、可规范。
+
+    副作用（有意为之）
+    ------------------
+    1. 该账号的所有会话从 sessions.json 中移除 —— 改密钥必须让旧会话失效
+    2. 该账号的登录失败记录清空 —— 否则刚重置完还卡在锁定里
+    3. 走 _save_store，自动留一份 .bak，坏了大不了回滚
+
+    返回值里 `restart_required` 表示服务进程可能还在内存里持有旧会话，
+    调用方应提示用户重启（或自行重启）。
+    """
+    new_password = str(new_password or "")
+    if len(new_password) < 8:
+        return {"ok": False, "error": "新密码至少 8 位"}
+
+    with _LOCK:
+        store = _load_store()
+        owner = _ensure_owner(store)
+        target = _find_user(store, str(owner.get("id") or ""))
+        if not target:
+            return {"ok": False, "error": "找不到所有者账号"}
+
+        salt = secrets.token_hex(16)
+        target["password_hash"] = _hash_password(
+            new_password, salt, PBKDF2_ITERATIONS
+        )
+        target["password_salt"] = salt
+        target["password_iterations"] = PBKDF2_ITERATIONS
+        target["password_updated_at"] = _now()
+        _save_store(store)
+
+        # 让该账号的旧会话失效：既清内存，也清盘上
+        removed = _drop_sessions_for(str(target.get("id") or ""))
+        # 解除该账号的登录锁定，否则刚重置完还要等 5 分钟
+        clear_login_failures_for(str(target.get("username") or ""))
+
+        return {
+            "ok": True,
+            "username": target.get("username", ""),
+            "removed_sessions": removed,
+            "restart_required": True,
+        }
+
+
+def _drop_sessions_for(user_id: str) -> int:
+    """删除某个账号的全部会话（内存 + 磁盘）。返回删除条数。"""
+    if not user_id:
+        return 0
+    doomed = [
+        token
+        for token, session in list(_SESSIONS.items())
+        if str(session.get("user_id") or "") == user_id
+    ]
+    for token in doomed:
+        _SESSIONS.pop(token, None)
+    if SESSIONS_FILE.is_file():
+        try:
+            payload = json.loads(SESSIONS_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            payload = None
+        if isinstance(payload, dict) and isinstance(payload.get("sessions"), dict):
+            sessions = payload["sessions"]
+            on_disk = [
+                token
+                for token, session in sessions.items()
+                if isinstance(session, dict)
+                and str(session.get("user_id") or "") == user_id
+            ]
+            for token in on_disk:
+                sessions.pop(token, None)
+            try:
+                _save_sessions_payload(payload)
+            except OSError:
+                pass
+            doomed = list(dict.fromkeys(doomed + on_disk))
+    return len(doomed)
+
+
+def _save_sessions_payload(payload: dict) -> None:
+    """把给定的 sessions 负载原子写回磁盘（不读全局 _SESSIONS）。"""
+    SESSIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    body = json.dumps(payload, ensure_ascii=False, indent=2)
+    temp = SESSIONS_FILE.with_name(
+        f".{SESSIONS_FILE.name}.{os.getpid()}.{threading.get_ident()}."
+        f"{uuid.uuid4().hex[:8]}.tmp"
+    )
+    try:
+        temp.write_text(body, encoding="utf-8")
+        os.replace(temp, SESSIONS_FILE)
+    finally:
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def me(token: str) -> dict:
     with _LOCK:
         user, session = _session_user(token)
