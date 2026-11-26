@@ -225,6 +225,9 @@ def step_gui() -> bool:
     两个 exe 都要验——设备客户端是给别人电脑用的，坏了在老板这台看不出来。
     """
     step("6 启动打好的 exe 验证界面（会弹出窗口，每个约 15 秒后自动关闭）")
+    print("    即将弹出两个程序窗口，这是验证步骤，不是出错。")
+    print("    请别手动关它们——关掉了会被判成「界面打不开」，脚本会自动关闭。")
+    print("    不想弹窗：加 --no-gui（但这样就等于放弃了这层保护）。")
     targets = (
         ("workbench_desktop_build/WorkFlowWorkbench.exe", "WorkFlow 工作台"),
         ("device_client_build/WorkFlowDeviceClient.exe", "设备客户端"),
@@ -285,18 +288,31 @@ class FlowLock:
         for _ in range(2):
             try:
                 fd = os.open(str(LOCK), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(fd, str(os.getpid()).encode())
+                os.write(fd, f"{os.getpid()} {int(time.time())}".encode())
                 os.close(fd)
                 self.held = True
                 return self
             except FileExistsError:
+                raw = ""
                 try:
-                    old = int(LOCK.read_text().strip() or "0")
+                    raw = LOCK.read_text().strip()
                 except Exception:
+                    pass
+                parts = raw.split()
+                try:
+                    old = int(parts[0]) if parts else 0
+                except ValueError:
                     old = 0
                 if old and _pid_alive(old):
+                    waited = ""
+                    if len(parts) > 1:
+                        try:
+                            secs = int(time.time()) - int(parts[1])
+                            waited = f"，已跑了 {secs // 60} 分 {secs % 60} 秒"
+                        except ValueError:
+                            pass
                     raise SystemExit(
-                        f"另一个人正在跑{self.what}（PID {old}），等它跑完再来。\n"
+                        f"另一个人正在跑{self.what}（PID {old}{waited}），等它跑完再来。\n"
                         f"确认是卡死的残留，就删掉 {LOCK}"
                     )
                 try:
