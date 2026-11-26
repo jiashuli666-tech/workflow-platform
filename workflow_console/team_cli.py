@@ -235,6 +235,26 @@ def command_reset_password(args: argparse.Namespace) -> None:
     print("=" * 62)
     print()
 
+    # 服务在跑时必须拒绝，不能「先做再提醒」。
+    #
+    # 实测过的后果：运行中的服务把会话缓存在内存里。我们删掉盘上的会话后，
+    # 服务下一次保存（任何一次登录都会触发）会把旧会话写回磁盘 ——
+    # 旧登录态复活，而且重启也救不回来（已经被写回盘了）。
+    #
+    # 所以只有「服务已停」时，重置才真正生效。
+    if _service_is_running(config.PORT):
+        raise SystemExit(
+            "\n服务正在运行（端口 %s），无法安全重置。\n"
+            "\n"
+            "原因：运行中的服务在内存里缓存着登录会话，重置后它会把\n"
+            "旧会话写回磁盘，等于没吊销 —— 旧的登录状态仍然有效。\n"
+            "\n"
+            "请先停止服务，再重新运行本命令：\n"
+            "    py -3.12 tools\\release_flow.py verify  （会重启到最新代码）\n"
+            "  或手动关闭工作台窗口后重试。\n"
+            % config.PORT
+        )
+
     confirm = input("确认继续？输入 yes 继续，其它任意键取消: ").strip().lower()
     if confirm != "yes":
         raise SystemExit("已取消，未做任何修改")
@@ -256,18 +276,10 @@ def command_reset_password(args: argparse.Namespace) -> None:
     print("  已解除该账号的登录锁定")
     print()
 
-    # 服务在跑时，内存里还留着旧 token，必须重启才能彻底作废
-    running = _service_is_running(config.PORT)
-    if running and result.get("restart_required"):
-        print("!" * 62)
-        print("  服务正在运行（端口 %s），它内存里可能还持有旧会话。" % config.PORT)
-        print("  请重启服务，让旧会话彻底失效：")
-        print("      py -3.12 tools\release_flow.py verify")
-        print("!" * 62)
-        print()
-        print("  （注意：release_flow 会先检查有无流水线在跑，不会硬停）")
-    else:
-        print("服务未在运行，下次启动即生效。")
+    print("服务当前是停止状态，没有旧会话被写回的风险。")
+    print("下一步：启动服务，用新密码登录。")
+    print()
+    print("  py -3.12 tools\release_flow.py verify")
     print()
 
 

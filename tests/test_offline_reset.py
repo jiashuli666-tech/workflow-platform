@@ -140,10 +140,23 @@ class OfflineResetTest(unittest.TestCase):
 class ResetCommandLineTest(unittest.TestCase):
     """真正跑一次 `team_cli.py reset-password`，验命令行入口没坏。"""
 
+    @staticmethod
+    def _free_port() -> int:
+        import socket
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
     def _run(self, root: Path, stdin_text: str) -> subprocess.CompletedProcess:
+        """在「服务未运行」的前提下跑：指向一个刚释放的空闲端口。
+
+        reset-password 会检测端口是否在监听，生产 8898 常年开着，
+        不指定端口就会被正确地拒绝（那是新加的硬拒绝行为）。
+        """
         import os
         env = dict(os.environ)
         env["PYTHONIOENCODING"] = "utf-8"
+        env["WORKFLOW_PORT"] = str(self._free_port())
         return subprocess.run(
             [sys.executable, "team_cli.py", "reset-password"],
             cwd=str(root / "workflow_console"), env=env,
@@ -195,6 +208,98 @@ class ResetCommandLineTest(unittest.TestCase):
         )["users"][0]["password_hash"]
         self.assertEqual(proc.returncode, 0, proc.stdout[-800:] + proc.stderr[-800:])
         self.assertNotEqual(before, after)
+
+
+class ServiceRunningGuardTest(unittest.TestCase):
+    """服务在监听时必须直接拒绝，且不能改任何文件。
+
+    背景：运行中的服务把会话缓存内存里。重置时我们删掉盘上的会话，
+    但服务下一次保存会把它们写回磁盘 —— 旧登录态复活，重启也救不回来。
+    实测复现过，所以「先做再提醒重启」是错的，必须前置拒绝。
+    """
+
+    @staticmethod
+    def _free_port() -> int:
+        import socket
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
+    def _run_with_port_busy(self, root: Path, stdin_text: str):
+        """占住端口，模拟服务正在运行。"""
+        import os
+        import socket
+        sock = socket.socket()
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", 0))
+            sock.listen(1)
+            port = sock.getsockname()[1]
+            env = dict(os.environ)
+            env["PYTHONIOENCODING"] = "utf-8"
+            env["WORKFLOW_PORT"] = str(port)
+            return subprocess.run(
+                [sys.executable, "team_cli.py", "reset-password"],
+                cwd=str(root / "workflow_console"), env=env,
+                input=stdin_text, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=120,
+            )
+        finally:
+            sock.close()
+
+    def _sandbox(self) -> Path:
+        import shutil
+        tmp = Path(tempfile.mkdtemp(prefix="wb_guard_"))
+        root = tmp / "repo"
+        root.mkdir(parents=True)
+        shutil.copytree(
+            CONSOLE, root / "workflow_console",
+            ignore=shutil.ignore_patterns("__pycache__", "*.zip", "*.exe"),
+        )
+        return root
+
+    def test_refuses_when_port_busy(self) -> None:
+        root = self._sandbox()
+        console = root / "workflow_console"
+        _write_store(console)
+        proc = self._run_with_port_busy(root, f"yes\n{NEW_PASSWORD}\n{NEW_PASSWORD}\n")
+        self.assertNotEqual(
+            proc.returncode, 0,
+            "服务在跑时命令居然成功了，旧会话会被写回磁盘",
+        )
+        combined = proc.stdout + proc.stderr
+        self.assertIn("服务正在运行", combined, "没有给出拒绝原因")
+
+    def test_file_untouched_when_port_busy(self) -> None:
+        """关键：拒绝必须发生在改动之前，不能改了再退出。"""
+        root = self._sandbox()
+        console = root / "workflow_console"
+        _write_store(console)
+        before = (console / "data" / "accounts.json").read_bytes()
+        self._run_with_port_busy(root, f"yes\n{NEW_PASSWORD}\n{NEW_PASSWORD}\n")
+        after = (console / "data" / "accounts.json").read_bytes()
+        self.assertEqual(before, after, "被拒绝时仍改动了 accounts.json")
+
+    def test_succeeds_when_port_free(self) -> None:
+        root = self._sandbox()
+        console = root / "workflow_console"
+        _write_store(console)
+        import os
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
+        # 指向一个几乎不可能被占用的端口
+        env["WORKFLOW_PORT"] = str(self._free_port())
+        proc = subprocess.run(
+            [sys.executable, "team_cli.py", "reset-password"],
+            cwd=str(console), env=env,
+            input=f"yes\n{NEW_PASSWORD}\n{NEW_PASSWORD}\n",
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=120,
+        )
+        self.assertEqual(
+            proc.returncode, 0,
+            proc.stdout[-600:] + proc.stderr[-600:],
+        )
 
 
 if __name__ == "__main__":
