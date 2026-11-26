@@ -1091,6 +1091,17 @@ def update_member_role(token: str, user_id: str, role: str) -> dict:
             return {"ok": False, "error": "成员不存在"}
         if target.get("role") == "owner":
             return {"ok": False, "error": "不能修改所有者角色"}
+        # 管理员之间平级，互不可管。remove_member / reset_member_password /
+        # reveal_member_password 都有这条限制，这里漏了会留一条清场路径：
+        # 管理员先把同级管理员降成只读，再走 remove_member 踢掉——那时对方
+        # 已经不是 admin，那道 admin-vs-admin 检查就拦不住了。
+        # 自己改自己（自降）不算越权，不拦。
+        if (
+            actor.get("role") == "admin"
+            and target.get("role") == "admin"
+            and str(actor.get("id")) != str(target.get("id"))
+        ):
+            return {"ok": False, "error": "管理员不能修改其他管理员的角色"}
         target["role"] = normalized_role
         target["role_label"] = ROLE_LABELS.get(normalized_role, "编辑")
         target["updated_at"] = _now()
