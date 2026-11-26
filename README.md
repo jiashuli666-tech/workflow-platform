@@ -42,6 +42,34 @@ python start_background.py
 
 访问：`http://127.0.0.1:8898/`
 
+### 在自己电脑上跑一份隔离实例
+
+仓库里的源码、日志和运行数据默认跟着**仓库自己的位置**走（不再写死 `D:\...`），
+所以把仓库 clone 到任意目录后，起的是那一份副本，读写的是它自己的文件，不会碰生产数据。
+多人并行开发时请一律用这个方式验证，不要直接连 8898。
+
+```powershell
+cd <你的 clone 目录>\workflow_console
+$env:WORKFLOW_PORT = "8999"
+$env:WORKFLOW_HOST = "127.0.0.1"
+$env:WORKFLOW_REQUIRE_AUTH = "0"   # 本机自测免登录；不设则按监听地址自动判断
+python server.py --host 127.0.0.1 --port 8999
+```
+
+可覆盖的路径环境变量（不设就用仓库内默认位置）：
+
+| 环境变量 | 默认值 |
+| --- | --- |
+| `WORKFLOW_LOG_FILE` | `logs/workflow_console.log` |
+| `WORKFLOW_ACTION_LOG` | `logs/agent_actions.jsonl` |
+| `WORKFLOW_THREADS_DIR` | `workflow_console/data/threads` |
+| `WORKFLOW_PROJECTS_FILE` | `workflow_console/projects.json` |
+| `WORKFLOW_WORKFLOWS_FILE` | `workflow_console/workflows.json` |
+| `WORKFLOW_MODELS_FILE` | `workflow_console/data/models.json` |
+| `WORKFLOW_SAFE_WRITE` | `shared/safe_write.py` |
+
+业务数据路径（`manju`、剪映、寒霜等）仍在 `workflow_console/config.json` 的 `paths` 里，未做改动。
+
 云端协同控制台：
 
 ```powershell
