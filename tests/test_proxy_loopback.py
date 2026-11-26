@@ -181,6 +181,19 @@ elif scenario == "loopback_host_still_auto_logins":
         })
     out = {"checks": checks}
 
+elif scenario == "loopback_locked_when_password_set":
+    # 所有者已设密码（夹具默认带密码），回环连错必须被锁
+    results = []
+    for _ in range(accounts.LOGIN_MAX_FAILURES + 2):
+        results.append(brief(accounts.login("boss", "wrong", None, "127.0.0.1")))
+    out = {
+        "any_locked": any(item.get("locked") for item in results),
+        "max": accounts.LOGIN_MAX_FAILURES,
+        "has_password": bool(
+            next(u for u in store["users"] if u["id"] == "u_own").get("password_hash")
+        ),
+    }
+
 elif scenario == "legacy_loopback_leak":
     # 复刻旧代码：不看转发头，只看 client_address。
     # 反向代理下 client_address 永远是 127.0.0.1，于是外网请求被当成本机直连。
@@ -465,6 +478,49 @@ class LoopbackTrustBoundaryTest(unittest.TestCase):
                 self.assertFalse(accounts.source_is_trusted_loopback(src, False), src)
 
 
+class LoginGuardExemptTest(unittest.TestCase):
+    """锁定豁免与自动登录解耦：只看「有没有设过密码」。
+
+    曾经 guard 复用 source_is_trusted_loopback，导致绑回环地址时
+    对回环无条件豁免 —— 设了密码之后本机仍是猜密码免检通道。
+    """
+
+    def _with(self, trust: bool):
+        class Ctx:
+            def __enter__(self):
+                self.old = accounts.TRUST_LOOPBACK
+                accounts.TRUST_LOOPBACK = trust
+                return self
+
+            def __exit__(self, *exc):
+                accounts.TRUST_LOOPBACK = self.old
+                return False
+
+        return Ctx()
+
+    def test_no_password_is_exempt(self) -> None:
+        """尚未设密码：谈不上猜密码，豁免以免初始化卡死。"""
+        with self._with(True):
+            self.assertTrue(accounts.login_guard_exempt("127.0.0.1", False))
+
+    def test_has_password_is_not_exempt(self) -> None:
+        """已设密码：回环也照常计数锁定，本机不是免检通道。"""
+        with self._with(True):
+            self.assertFalse(
+                accounts.login_guard_exempt("127.0.0.1", True),
+                "设了密码还豁免回环，等于本机可无限猜密码",
+            )
+
+    def test_non_loopback_never_exempt(self) -> None:
+        with self._with(True):
+            for src in ("192.168.11.9", "proxy:1.2.3.4", "loopback-untrusted:127.0.0.1"):
+                self.assertFalse(accounts.login_guard_exempt(src, False), src)
+
+    def test_user_override_off_disables_exemption(self) -> None:
+        with self._with(False):
+            self.assertFalse(accounts.login_guard_exempt("127.0.0.1", False))
+
+
 class LoginThrottleBehindProxyTest(unittest.TestCase):
     """端到端：代理后面不再享受「本机回环豁免」。"""
 
@@ -472,6 +528,15 @@ class LoginThrottleBehindProxyTest(unittest.TestCase):
         item = run_scenario("login_throttle_behind_proxy")
         self.assertEqual(item["first_locked_at"], item["max"], item)
         self.assertTrue(item["last"]["locked"], item)
+
+    def test_loopback_gets_locked_when_owner_has_password(self) -> None:
+        """所有者已设密码时，本机连错也要被锁。"""
+        item = run_scenario("loopback_locked_when_password_set")
+        self.assertTrue(item["has_password"], "夹具应当带密码")
+        self.assertTrue(
+            item["any_locked"],
+            "已设密码时回环仍不锁定，本机就是猜密码的免检通道",
+        )
 
     def test_direct_loopback_exempt_only_when_bound_to_loopback(self) -> None:
         """本机豁免与否取决于服务绑的地址，不是来源地址。

@@ -802,9 +802,10 @@ def bootstrap(
             if not BIND_IS_LOOPBACK:
                 # 对外监听 + 未设密码：本机放行是必需的，但要明确告知风险。
                 result["setup_warning"] = (
-                    "服务监听在对外地址且所有者尚未设置密码。"
-                    "如果你在这台机器前面挂了反向代理/内网穿透，"
-                    "外部也能直接进入工作台。请立刻在账号面板设置密码。"
+                    "所有者尚未设置登录密码，本机可免密进入。"
+                    "请立刻在账号面板设置密码。"
+                    "在这之前，如果这台机器前面挂了反向代理或内网穿透，"
+                    "外部访客也能直接进入工作台。"
                 )
             return result
         return {
@@ -815,6 +816,33 @@ def bootstrap(
                 "display_name": owner.get("display_name", ""),
             },
         }
+
+
+def login_guard_exempt(source: str, owner_has_password: bool) -> bool:
+    """这次登录失败要不要计入锁定、要不要按锁定拦截。
+
+    和「自动登录」是两个不同的问题，故意分开判断：
+
+    - 自动登录（bootstrap）问的是「这个人能不能直接进」
+    - 锁定豁免（login）问的是「失败要不要计数」
+
+    豁免条件收紧为「所有者尚未设密码」：
+    此时系统还没建立任何凭据，谈不上「猜密码」，也根本没法登录，
+    不豁免只会让初始化流程彻底卡住。
+
+    一旦设了密码，回环也照常计数 —— 否则本机成了猜密码的免检通道。
+    代价：绑回环 + 已设密码 + 连错 10 次，要等 5 分钟。
+    这不是死锁：锁定是内存里的 5 分钟窗口，重启即清零。
+
+    （注：`team_cli.py password` 并不能兜底，它第一行就是 login()，
+      忘了密码同样跑不通，所以更要保证「不会永久锁死」而不是
+      「锁了也有后门」。）
+    """
+    if not is_loopback_source(source):
+        return False
+    if not TRUST_LOOPBACK:
+        return False
+    return not owner_has_password
 
 
 def setup_window_is_risky() -> bool:
@@ -950,9 +978,9 @@ def login(
         source_key = str(source or "").strip().lower()
         store = _load_store()
         owner = _ensure_owner(store)
-        # 「本机豁免」也要看服务绑的是哪个地址：绑对外地址时，
-        # 经代理进来的请求同样是 127.0.0.1，不能一并豁免。
-        guard = not source_is_trusted_loopback(
+        # 锁定豁免只看「有没有设过密码」，与自动登录解耦：
+        # 设了密码之后，回环也照常计数（否则本机成了猜密码免检通道）。
+        guard = not login_guard_exempt(
             source_key, bool(owner.get("password_hash"))
         )
         if guard:
