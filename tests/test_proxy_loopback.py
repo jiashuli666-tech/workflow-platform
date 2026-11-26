@@ -19,8 +19,13 @@
 改动
 ----
 `accounts.resolve_client_source()` 统一解析来源：
-带 `X-Forwarded-For` / `X-Real-IP` / `Forwarded` 任一 → `proxy:<原始来源>`，
-永远不算回环；另外提供 `WORKFLOW_TRUST_LOOPBACK=0` 显式关掉本机自动登录。
+两道判据：
+
+1. 带 `X-Forwarded-For` / `X-Real-IP` / `Forwarded` 任一 → `proxy:<原始来源>`，不算回环。
+2. 代理什么头都不转发时（frp 默认行为），回环来源还要看 `Host`：只有
+   localhost / 127.0.0.1 / ::1 才算本机，其余域名一律按代理处理，Host 缺失从严。
+
+另外 `WORKFLOW_TRUST_LOOPBACK=0` 可显式关掉本机自动登录。
 
 运行：
 
@@ -76,6 +81,8 @@ AUTO_LOGIN_SCENARIOS = {
     "bootstrap_behind_proxy",
     "bootstrap_direct",
     "legacy_loopback_leak",
+    "loopback_host_still_auto_logins",
+    "tunnel_without_forward_headers",
 }
 has_password = scenario not in AUTO_LOGIN_SCENARIOS
 
@@ -107,7 +114,10 @@ if scenario == "bootstrap_behind_proxy":
     }
 
 elif scenario == "bootstrap_direct":
-    source = accounts.resolve_client_source("127.0.0.1", {})
+    # 真本机直连：浏览器一定会带 Host: 127.0.0.1:8898
+    source = accounts.resolve_client_source(
+        "127.0.0.1", {"Host": "127.0.0.1:8898"}
+    )
     out = {
         "source": source,
         "is_loopback": accounts.is_loopback_source(source),
@@ -129,7 +139,9 @@ elif scenario == "login_throttle_behind_proxy":
     }
 
 elif scenario == "login_throttle_direct_loopback":
-    source = accounts.resolve_client_source("127.0.0.1", {})
+    source = accounts.resolve_client_source(
+        "127.0.0.1", {"Host": "127.0.0.1:8898"}
+    )
     results = []
     for _ in range(accounts.LOGIN_MAX_FAILURES * 2):
         results.append(brief(accounts.login("boss", "wrong", None, source)))
@@ -137,6 +149,36 @@ elif scenario == "login_throttle_direct_loopback":
         "source": source,
         "any_locked": any(item.get("locked") for item in results),
     }
+
+elif scenario == "tunnel_without_forward_headers":
+    # frp 默认行为：请求从 127.0.0.1 递进来，一个转发头都不加，
+    # 只有 Host 是公网域名。必须仍然判定为非回环。
+    checks = []
+    for host in ("abc123.ts.net:8898", "demo.trycloudflare.com",
+                 "work.example.com", ""):
+        headers = {"Host": host} if host else {}
+        checks.append({
+            "host": host,
+            "is_loopback": accounts.is_loopback_source(
+                accounts.resolve_client_source("127.0.0.1", headers)
+            ),
+        })
+    out = {"checks": checks}
+
+elif scenario == "loopback_host_still_auto_logins":
+    checks = []
+    for host in ("127.0.0.1:8898", "localhost:8898", "LOCALHOST"):
+        source = accounts.resolve_client_source("127.0.0.1", {"Host": host})
+        checks.append({
+            "host": host,
+            "is_loopback": accounts.is_loopback_source(source),
+            "auto_login": brief(
+                accounts.bootstrap(
+                    "", allow_auto_login=accounts.is_loopback_source(source)
+                )
+            ).get("auto_login"),
+        })
+    out = {"checks": checks}
 
 elif scenario == "legacy_loopback_leak":
     # 复刻旧代码：不看转发头，只看 client_address。
@@ -187,7 +229,9 @@ class ProxySourceTest(unittest.TestCase):
     """来源解析：带转发头就永远不算回环。"""
 
     def test_direct_loopback_is_trusted(self) -> None:
-        source = accounts.resolve_client_source("127.0.0.1", {})
+        source = accounts.resolve_client_source(
+            "127.0.0.1", {"Host": "127.0.0.1:8898"}
+        )
         self.assertEqual(source, "127.0.0.1")
         self.assertTrue(accounts.is_loopback_source(source))
 
@@ -212,8 +256,10 @@ class ProxySourceTest(unittest.TestCase):
         self.assertEqual(source, "proxy:203.0.113.10")
 
     def test_forwarded_header_with_empty_value_is_ignored(self) -> None:
+        # 转发头是空值不算「走过代理」，仍按本机处理（Host 也是本机）
         source = accounts.resolve_client_source(
-            "127.0.0.1", {"X-Forwarded-For": "   ", "X-Real-IP": ""}
+            "127.0.0.1",
+            {"X-Forwarded-For": "   ", "X-Real-IP": "", "Host": "127.0.0.1:8898"},
         )
         self.assertEqual(source, "127.0.0.1")
 
@@ -225,7 +271,9 @@ class ProxySourceTest(unittest.TestCase):
         original = accounts.TRUST_LOOPBACK
         accounts.TRUST_LOOPBACK = False
         try:
-            source = accounts.resolve_client_source("127.0.0.1", {})
+            source = accounts.resolve_client_source(
+                "127.0.0.1", {"Host": "127.0.0.1:8898"}
+            )
             self.assertFalse(
                 accounts.is_loopback_source(source),
                 "WORKFLOW_TRUST_LOOPBACK 关掉后，回环仍然被当成本机",
@@ -233,8 +281,10 @@ class ProxySourceTest(unittest.TestCase):
         finally:
             accounts.TRUST_LOOPBACK = original
 
-    def test_headers_none_is_safe(self) -> None:
-        self.assertEqual(accounts.resolve_client_source("127.0.0.1", None), "127.0.0.1")
+    def test_headers_none_fails_closed(self) -> None:
+        """拿不到任何头时必须从严：宁可要求登录，也不能默认放行。"""
+        source = accounts.resolve_client_source("127.0.0.1", None)
+        self.assertFalse(accounts.is_loopback_source(source))
 
 
 class BootstrapBehindProxyTest(unittest.TestCase):
@@ -276,6 +326,54 @@ class BootstrapBehindProxyTest(unittest.TestCase):
             },
         )
         self.assertFalse(accounts.is_loopback_source(source))
+
+
+class TunnelWithoutForwardHeadersTest(unittest.TestCase):
+    """frp / cloudflared 默认不转发任何头时，只能靠 Host 认出外网。"""
+
+    def test_public_host_is_not_loopback(self) -> None:
+        for host in (
+            "abc123.ts.net:8898",
+            "demo.trycloudflare.com",
+            "work.example.com",
+            "192.168.11.19:8898",
+        ):
+            source = accounts.resolve_client_source("127.0.0.1", {"Host": host})
+            self.assertFalse(
+                accounts.is_loopback_source(source),
+                "Host=%r 从隧道进来却被当成本机" % host,
+            )
+
+    def test_missing_host_fails_closed(self) -> None:
+        source = accounts.resolve_client_source("127.0.0.1", {})
+        self.assertFalse(
+            accounts.is_loopback_source(source),
+            "没有 Host 头时应当从严，不能默认放行",
+        )
+
+    def test_loopback_hosts_still_trusted(self) -> None:
+        for host in ("127.0.0.1:8898", "localhost:8898", "LOCALHOST", "[::1]:8898"):
+            source = accounts.resolve_client_source("127.0.0.1", {"Host": host})
+            self.assertTrue(
+                accounts.is_loopback_source(source),
+                "Host=%r 是本机地址，不应被拦" % host,
+            )
+
+    def test_host_of_strips_port_and_case(self) -> None:
+        self.assertEqual(accounts.host_of({"Host": "Example.COM:8898"}), "example.com")
+        self.assertEqual(accounts.host_of({"Host": "[::1]:8898"}), "[::1]")
+        self.assertEqual(accounts.host_of({}), "")
+
+    def test_end_to_end_tunnel_no_headers(self) -> None:
+        item = run_scenario("tunnel_without_forward_headers")
+        for check in item["checks"]:
+            self.assertFalse(check["is_loopback"], check)
+
+    def test_end_to_end_loopback_host_auto_logins(self) -> None:
+        item = run_scenario("loopback_host_still_auto_logins")
+        for check in item["checks"]:
+            self.assertTrue(check["is_loopback"], check)
+            self.assertTrue(check["auto_login"], check)
 
 
 class LoginThrottleBehindProxyTest(unittest.TestCase):

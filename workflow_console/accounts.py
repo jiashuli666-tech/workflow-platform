@@ -73,19 +73,56 @@ def forwarded_source(headers) -> str:
     return ""
 
 
+# 真本机直连时，浏览器发的 Host 只会是这几个主机名之一。
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
+
+
+def host_of(headers) -> str:
+    """取 Host 头里的主机名（去掉端口、转小写）。取不到返回空串。"""
+    if headers is None:
+        return ""
+    for key in ("Host", "X-Forwarded-Host"):
+        try:
+            raw = str(headers.get(key, "") or "").strip()
+        except Exception:
+            raw = ""
+        if not raw:
+            continue
+        host = raw.split(",")[0].strip()
+        # IPv6 是 [::1]:8898 这种写法，先摘括号
+        if host.startswith("["):
+            return host.split("]")[0] + "]"
+        return host.split(":")[0].strip().lower()
+    return ""
+
+
 def resolve_client_source(client_address: str, headers=None) -> str:
     """把连接来源解析成可用于鉴权判断的标识。
 
-    - 带转发头 → "proxy:<原始来源>"，永远不算回环
-    - 直连回环 → 原样返回，可享受本机自动登录（TRUST_LOOPBACK 开启时）
-    - TRUST_LOOPBACK 关闭 → 回环降级成普通来源，走正常登录
+    回环地址只有在「确实是从本机浏览器来的」时才算回环，判据两道：
+
+    1. 请求带 X-Forwarded-For / X-Real-IP / Forwarded → 一定经过代理，
+       来源记为 "proxy:<原始来源>"，永远不算回环。
+    2. 即使代理什么头都不转发（frp 默认如此），只要 Host 不是回环主机名，
+       就说明是从隧道/域名进来的，同样不算回环。Host 缺失时从严处理。
+
+    TRUST_LOOPBACK=0 时，真本机回环也降级成普通来源，走正常登录。
     """
     addr = str(client_address or "").strip()
     forwarded = forwarded_source(headers)
     if forwarded:
         return f"{_PROXY_SOURCE_PREFIX}{forwarded}"
-    if not TRUST_LOOPBACK and addr.lower() in LOOPBACK_SOURCES:
-        return f"{_UNTRUSTED_LOOPBACK_PREFIX}{addr}"
+
+    if addr.lower() in LOOPBACK_SOURCES:
+        host = host_of(headers)
+        if host not in LOOPBACK_HOSTS:
+            # frp / funnel / cloudflared 把外网请求从 127.0.0.1 递进来，
+            # 且可能不带任何转发头，只能靠 Host 认出来。
+            return f"{_PROXY_SOURCE_PREFIX}{host or 'unknown-host'}"
+        if not TRUST_LOOPBACK:
+            return f"{_UNTRUSTED_LOOPBACK_PREFIX}{addr}"
+        return addr
+
     return addr
 
 
