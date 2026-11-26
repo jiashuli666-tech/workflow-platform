@@ -1,0 +1,2454 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""工作流总控台 · 本地只读服务。
+
+只做三件事：
+1. 提供工作流列表与运行状态。
+2. 打开工作流对应的目录或说明文档。
+3. 不写任何生产数据。
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import json
+import logging
+import os
+import queue
+import socket
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from datetime import datetime
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.cookies import SimpleCookie
+from pathlib import Path
+from urllib.parse import parse_qs, quote, unquote, urlparse
+
+import actions
+import accounts
+import agent
+import capabilities
+import client_package
+import config
+import documents
+import device_scan
+import device_registry
+import hanshuang_import
+import model_registry
+import pipeline
+import projects
+import voice_workbench
+import video_qc
+import wechat_share
+
+
+BASE = Path(__file__).resolve().parent
+WEB = BASE / "web"
+WORKFLOWS_FILE = config.WORKFLOWS_FILE
+
+EDGE = config.EDGE
+DB = config.HANSHUANG_DB
+API_VERSION = "v1"
+SERVER_VERSION = "2026.11"
+
+logger = logging.getLogger("workflow_console")
+if not logger.handlers:
+    logger.setLevel(logging.INFO)
+    config.LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    file_handler = logging.FileHandler(config.LOG_PATH, encoding="utf-8")
+    file_handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    )
+    logger.addHandler(file_handler)
+
+config.ACTION_LOG.parent.mkdir(parents=True, exist_ok=True)
+config.ACTION_LOG.touch(exist_ok=True)
+
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def normalize_api_path(parsed):
+    if parsed.path in {"/api/v1", "/api/v1/"}:
+        return parsed._replace(path="/api")
+    prefix = "/api/v1/"
+    if parsed.path.startswith(prefix):
+        return parsed._replace(path="/api/" + parsed.path[len(prefix) :])
+    return parsed
+
+
+def lan_ip() -> str:
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(("8.8.8.8", 80))
+            return probe.getsockname()[0]
+        finally:
+            probe.close()
+    except OSError:
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except OSError:
+            return ""
+
+
+def load_workflows() -> list[dict]:
+    data = json.loads(WORKFLOWS_FILE.read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        raise ValueError("workflows.json 必须是数组")
+    return data
+
+
+def tasklist_names() -> set[str]:
+    try:
+        result = subprocess.run(
+            ["tasklist", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            timeout=15,
+        )
+        for encoding in ("utf-8", "gbk", "mbcs"):
+            try:
+                text = result.stdout.decode(encoding)
+            except (UnicodeDecodeError, LookupError):
+                continue
+            names = set()
+            for row in csv.reader(text.splitlines()):
+                if row:
+                    names.add(row[0].strip().lower())
+            if names:
+                return names
+        return set()
+    except Exception:
+        return set()
+
+
+def port_open(port: int, host: str = config.HOST, timeout: float = 0.25) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def file_info(path: Path) -> dict | None:
+    if not path.exists():
+        return None
+    stat = path.stat()
+    return {
+        "path": str(path),
+        "bytes": stat.st_size,
+        "mtime": datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(timespec="seconds"),
+    }
+
+
+def build_status() -> dict:
+    names = tasklist_names()
+    db_wal = DB.with_name(DB.name + "-wal")
+    db_shm = DB.with_name(DB.name + "-shm")
+
+    workflows = load_workflows()
+    missing = 0
+    for item in workflows:
+        folder = item.get("folder")
+        doc = item.get("doc")
+        if folder and not Path(folder).exists():
+            missing += 1
+        elif doc and not Path(doc).exists():
+            missing += 1
+
+    return {
+        "now": now_iso(),
+        "processes": {
+            "hanshuang": "寒霜ai.exe" in names,
+            "jianying": "jianyingpro.exe" in names,
+            "workbuddy": "workbuddy.exe" in names,
+            "magpie": port_open(3425),
+            "zen_relay": port_open(4480),
+        },
+        "hanshuang_db": {
+            "file": file_info(DB),
+            "wal": file_info(db_wal),
+            "shm": file_info(db_shm),
+            "live": db_wal.exists() or db_shm.exists(),
+        },
+        "counts": {
+            "total": len(workflows),
+            "missing": missing,
+        },
+    }
+
+
+def build_config_summary() -> dict:
+    workflow_list = load_workflows()
+    cap_map = {
+        item.get("id", ""): capabilities.for_workflow(item.get("id", ""))
+        for item in workflow_list
+    }
+    ready = sum(
+        1
+        for caps in cap_map.values()
+        if any(cap.get("kind") in {"read", "write", "model"} for cap in caps)
+    )
+    edit_only = sum(
+        1
+        for caps in cap_map.values()
+        if caps and not any(cap.get("kind") in {"read", "write", "model"} for cap in caps)
+    )
+    paths = [
+        {"key": key, "path": str(value), "exists": Path(value).exists()}
+        for key, value in config.CONFIG["paths"].items()
+    ]
+    return {
+        "server": {
+            "host": config.HOST,
+            "port": config.PORT,
+        },
+        "magpie": {
+            "url": config.MAGPIE_URL,
+            "default_model": config.DEFAULT_MODEL,
+            "models": agent.load_models(),
+            "timeout_seconds": config.MODEL_TIMEOUT,
+            "max_tokens": config.MAX_TOKENS,
+        },
+        "paths": paths,
+        "counts": {
+            "workflows": len(workflow_list),
+            "capabilities": sum(len(caps) for caps in cap_map.values()),
+            "ready": ready,
+            "edit_only": edit_only,
+            "folder_only": len(workflow_list) - ready - edit_only,
+        },
+        "safety": config.CONFIG.get("safety", {}),
+        "ui": config.CONFIG.get("ui", {}),
+    }
+
+
+def build_config_check() -> dict:
+    checks = []
+
+    def add(name: str, ok: bool, detail: str = "") -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": detail})
+
+    add("magpie 3425", port_open(3425), "本机模型网关")
+    add("zen-relay 4480", port_open(4480), "可选免费模型中继")
+    add("models.json", config.MODELS_FILE.exists(), str(config.MODELS_FILE))
+    models = agent.load_models()
+    add("可用模型", len(models) > 0, f"{len(models)} 个")
+    add("safe_write", config.SAFE_WRITE.exists(), str(config.SAFE_WRITE))
+    add("寒霜库", config.HANSHUANG_DB.exists(), str(config.HANSHUANG_DB))
+    db_wal = config.HANSHUANG_DB.with_name(config.HANSHUANG_DB.name + "-wal")
+    db_shm = config.HANSHUANG_DB.with_name(config.HANSHUANG_DB.name + "-shm")
+    add("寒霜在线库标记", db_wal.exists() or db_shm.exists(), "发现 WAL/SHM 即视为在线")
+    add("剪映草稿", config.JIANYING_DRAFTS.exists(), str(config.JIANYING_DRAFTS))
+
+    for key, value in config.CONFIG["paths"].items():
+        add(f"路径 · {key}", Path(value).exists(), str(value))
+
+    return {
+        "ok": all(item["ok"] for item in checks),
+        "now": now_iso(),
+        "checks": checks,
+    }
+
+
+def api_meta() -> dict:
+    return {
+        "api_version": API_VERSION,
+        "server_version": SERVER_VERSION,
+        "min_client_version": "0.1.0",
+        "auth": {
+            "header": "X-Session-Token",
+            "cookie": "wb_session",
+            "device_headers": ["X-Device-Name", "X-Client-Type"],
+            "refresh_endpoint": "/api/v1/account/refresh",
+        },
+        "features": {
+            "team": True,
+            "roles": ["owner", "admin", "editor", "viewer"],
+            "sse": True,
+            "device_sessions": True,
+            "password_reveal": True,
+            "execution_nodes": False,
+            "file_api": True,
+            "project_permissions": False,
+        },
+        "endpoints": {
+            "meta": "/api/v1/meta",
+            "client_config": "/api/v1/client/config",
+            "bootstrap": "/api/v1/account/bootstrap",
+            "login": "/api/v1/account/login",
+            "refresh": "/api/v1/account/refresh",
+            "logout": "/api/v1/account/logout",
+            "sessions": "/api/v1/account/sessions",
+            "revoke_session": "/api/v1/account/sessions/revoke",
+            "team_summary": "/api/v1/team/summary",
+            "team_events": "/api/v1/team/events",
+            "runs": "/api/v1/pipeline/runs",
+            "run_state": "/api/v1/pipeline/state",
+        },
+    }
+
+
+class Handler(SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(WEB), **kwargs)
+
+    def send_json(
+        self,
+        payload: dict,
+        status: int = 200,
+        headers: dict | None = None,
+    ) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def session_token(self, parsed=None) -> str:
+        token = str(self.headers.get("X-Session-Token", "") or "").strip()
+        if not token:
+            cookie = SimpleCookie()
+            try:
+                cookie.load(self.headers.get("Cookie", ""))
+            except Exception:
+                cookie = SimpleCookie()
+            morsel = cookie.get("wb_session")
+            token = str(morsel.value if morsel else "").strip()
+        if (
+            not token
+            and parsed is not None
+            and parsed.path == "/api/team/events"
+        ):
+            token = str((parse_qs(parsed.query).get("token") or [""])[0]).strip()
+        return token
+
+    def require_session(self, parsed=None) -> dict:
+        return accounts.me(self.session_token(parsed))
+
+    def request_actor(self, parsed=None) -> dict | None:
+        session = self.require_session(parsed)
+        if session.get("ok") and session.get("user"):
+            return session["user"]
+        name = unquote(str(self.headers.get("X-Actor-Name", "") or "")).strip()
+        if not name:
+            return None
+        return {
+            "id": str(self.headers.get("X-Actor-Id", "") or "local"),
+            "username": "",
+            "display_name": name,
+            "executor_name": name,
+            "initials": name[:1],
+            "avatar_color": "#72867a",
+            "role": "local",
+            "role_label": "本机",
+        }
+
+    def session_cookie(self, token: str) -> str:
+        return (
+            f"wb_session={token}; Path=/; HttpOnly; SameSite=Lax; "
+            f"Max-Age={accounts.SESSION_TTL_SECONDS}"
+        )
+
+    def clear_session_cookie(self) -> str:
+        return "wb_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+
+    def request_base_url(self) -> str:
+        if config.PUBLIC_URL:
+            return config.PUBLIC_URL
+        host = (
+            self.headers.get("X-Forwarded-Host")
+            or self.headers.get("Host")
+            or f"{config.HOST}:{config.PORT}"
+        )
+        proto = (
+            self.headers.get("X-Forwarded-Proto")
+            or ("https" if self.headers.get("X-Forwarded-Ssl") == "on" else "http")
+        )
+        return f"{proto}://{host}".rstrip("/")
+
+    def cloud_meta(self) -> dict:
+        base = self.request_base_url()
+        lan = f"http://{lan_ip()}:{config.PORT}" if lan_ip() else ""
+        return {
+            "base_url": base,
+            "lan_url": lan,
+            "public_url": config.PUBLIC_URL,
+            "require_auth": config.REQUIRE_AUTH,
+            "mode": "cloud" if config.REQUIRE_AUTH else "local",
+        }
+
+    def require_cloud_auth(self, parsed) -> bool:
+        if not config.REQUIRE_AUTH:
+            return True
+        path = parsed.path
+        if not path.startswith("/api/"):
+            return True
+        if path in {
+            "/api/health",
+            "/api/cloud/status",
+            "/api/meta",
+            "/api/client/config",
+            "/api/account/bootstrap",
+            "/api/account/login",
+            "/api/team/join",
+            "/api/device/register",
+            "/api/device/client_manifest",
+            "/api/device/client_update",
+            "/api/device/client_exe",
+        }:
+            return True
+        session = self.require_session(parsed)
+        if session.get("ok"):
+            role = str((session.get("user") or {}).get("role") or "")
+            write_allowed = path in {
+                "/api/account/profile",
+                "/api/account/password",
+                "/api/account/refresh",
+                "/api/account/sessions/revoke",
+                "/api/account/logout",
+                "/api/team/join",
+                "/api/team/presence",
+            }
+            if (
+                self.command == "POST"
+                and role == "viewer"
+                and not write_allowed
+            ):
+                self.send_json(
+                    {
+                        "ok": False,
+                        "error": "当前账号为只读角色，不能执行或修改",
+                    },
+                    403,
+                )
+                return False
+            return True
+        self.send_json(
+            {
+                "ok": False,
+                "error": "请先登录",
+                "requires_login": True,
+            },
+            401,
+        )
+        return False
+
+    def request_device(self) -> dict:
+        return {
+            "device_name": unquote(
+                str(self.headers.get("X-Device-Name", "") or "")
+            ).strip()[:80]
+            or "网页端",
+            "client_type": unquote(
+                str(self.headers.get("X-Client-Type", "") or "")
+            ).strip()[:40]
+            or "web",
+            "user_agent": str(self.headers.get("User-Agent", "") or "")[:240],
+            "ip": str(self.client_address[0]),
+        }
+
+    def stream_team_events(self, parsed) -> None:
+        token = self.session_token(parsed)
+        session = accounts.me(token)
+        if not session.get("ok"):
+            self.send_json(
+                {
+                    "ok": False,
+                    "error": "请先登录",
+                    "requires_login": True,
+                },
+                401,
+            )
+            return
+        subscriber = accounts.subscribe_events()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            hello = accounts.list_team(token)
+            hello["cloud"] = self.cloud_meta()
+            self.wfile.write(
+                (
+                    "event: hello\n"
+                    f"data: {json.dumps(hello, ensure_ascii=False)}\n\n"
+                ).encode("utf-8")
+            )
+            self.wfile.flush()
+            while True:
+                try:
+                    message = subscriber.get(timeout=20)
+                except queue.Empty:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                    continue
+                self.wfile.write(
+                    (
+                        f"event: {message.get('type', 'message')}\n"
+                        f"data: {json.dumps(message, ensure_ascii=False)}\n\n"
+                    ).encode("utf-8")
+                )
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+            pass
+        finally:
+            accounts.unsubscribe_events(subscriber)
+
+    def read_json_body(self) -> dict:
+        length = int(self.headers.get("Content-Length", "0"))
+        return json.loads(self.rfile.read(length).decode("utf-8"))
+
+    def do_GET(self) -> None:
+        parsed = normalize_api_path(urlparse(self.path))
+        if not self.require_cloud_auth(parsed):
+            return
+        if parsed.path in {"/", "/index.html"}:
+            body = (WEB / "index.html").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, max-age=0")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/api/health":
+            self.send_json({"ok": True, "now": now_iso()})
+            return
+        if parsed.path == "/api/cloud/status":
+            self.send_json({"ok": True, **self.cloud_meta(), "now": now_iso()})
+            return
+        if parsed.path == "/api/meta":
+            self.send_json({"ok": True, **api_meta(), "now": now_iso()})
+            return
+        if parsed.path == "/api/client/config":
+            self.send_json(
+                {
+                    "ok": True,
+                    "client": {
+                        "min_version": api_meta()["min_client_version"],
+                        "recommended_transport": "https",
+                        "refresh_before_seconds": 86400,
+                    },
+                    "server": {
+                        "api_version": API_VERSION,
+                        "server_version": SERVER_VERSION,
+                        **self.cloud_meta(),
+                    },
+                    "features": api_meta()["features"],
+                    "now": now_iso(),
+                }
+            )
+            return
+        if parsed.path == "/api/status":
+            self.send_json(build_status())
+            return
+        if parsed.path == "/api/account/me":
+            self.send_json(
+                accounts.me(self.session_token(parsed))
+            )
+            return
+        if parsed.path == "/api/account/team":
+            self.send_json(accounts.list_team(self.session_token(parsed)))
+            return
+        if parsed.path == "/api/account/sessions":
+            self.send_json(accounts.list_sessions(self.session_token(parsed)))
+            return
+        if parsed.path == "/api/team/summary":
+            data = accounts.list_team(self.session_token(parsed))
+            if data.get("ok"):
+                data["cloud"] = self.cloud_meta()
+            self.send_json(data)
+            return
+        if parsed.path == "/api/team/events":
+            self.stream_team_events(parsed)
+            return
+        if parsed.path == "/api/workflows":
+            items = load_workflows()
+            for item in items:
+                item["folder_exists"] = bool(item.get("folder") and Path(item["folder"]).exists())
+                item["doc_exists"] = bool(item.get("doc") and Path(item["doc"]).exists())
+                item["capabilities"] = capabilities.for_workflow(item.get("id", ""))
+                if any(
+                    cap.get("kind") in {"read", "write", "model"}
+                    for cap in item["capabilities"]
+                ):
+                    item["connection"] = "ready"
+                elif item["capabilities"]:
+                    item["connection"] = "edit"
+                else:
+                    item["connection"] = "folder"
+            self.send_json({"items": items})
+            return
+        if parsed.path == "/api/agent/models":
+            self.send_json({"items": agent.load_models()})
+            return
+        if parsed.path == "/api/agent/models/manage":
+            self.send_json({"items": model_registry.public_records()})
+            return
+        if parsed.path == "/api/capabilities":
+            self.send_json({"items": capabilities.list_capabilities()})
+            return
+        if parsed.path == "/api/config":
+            self.send_json(build_config_summary())
+            return
+        if parsed.path == "/api/config/check":
+            self.send_json(build_config_check())
+            return
+        if parsed.path == "/api/projects":
+            self.send_json(
+                {"items": [projects.project_summary(item) for item in projects.load_projects()]}
+            )
+            return
+        if parsed.path == "/api/projects/thread":
+            query = parse_qs(parsed.query)
+            project_id = (query.get("id") or [""])[0]
+            if not projects.get_project(project_id):
+                self.send_json({"ok": False, "error": "项目不存在"}, 404)
+                return
+            self.send_json({"ok": True, **projects.load_thread(project_id)})
+            return
+        if parsed.path == "/api/pipeline/state":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            self.send_json(pipeline.state(run_id))
+            return
+        if parsed.path == "/api/pipeline/runs":
+            self.send_json({"ok": True, "items": pipeline.list_runs()})
+            return
+        if parsed.path == "/api/pipeline/progress":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            self.send_json(pipeline.read_progress(run_id))
+            return
+        if parsed.path == "/api/pipeline/internal_flow":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            self.send_json(pipeline.internal_flow_status(run_id))
+            return
+        if parsed.path == "/api/pipeline/previz_batch":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            self.send_json(pipeline.read_previz_batch(run_id))
+            return
+        if parsed.path == "/api/pipeline/storyboard_batch":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            self.send_json(pipeline.read_storyboard_batch(run_id))
+            return
+        if parsed.path == "/api/pipeline/storyboard_missing":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            self.send_json(
+                {
+                    "ok": True,
+                    "report": pipeline.scan_storyboard_missing_assets(
+                        run_id,
+                        notify=False,
+                    ),
+                }
+            )
+            return
+        if parsed.path == "/api/hanshuang/preflight":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            self.send_json(hanshuang_import.preflight(run_id))
+            return
+        if parsed.path == "/api/asset_gen/state":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            self.send_json(pipeline.asset_gen_state(run_id))
+            return
+        if parsed.path == "/api/asset_gen/entities":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            raw_types = (query.get("types") or [""])[0]
+            types = [item for item in raw_types.split(",") if item] or None
+            self.send_json(pipeline.asset_gen_entities(run_id, types))
+            return
+        if parsed.path == "/api/asset_gen/photoshop_sessions":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            self.send_json(pipeline.asset_gen_photoshop_sessions(run_id))
+            return
+        if parsed.path == "/api/asset_gen/archive_library":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            self.send_json(pipeline.asset_gen_archive_library(run_id))
+            return
+        if parsed.path == "/api/asset_gen/archive_image":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            archive_id = (query.get("archive_id") or [""])[0]
+            relative = (query.get("path") or [""])[0]
+            thumb = (query.get("thumb") or [""])[0] == "1"
+            path = pipeline.asset_gen_archive_image_path(
+                run_id,
+                archive_id,
+                relative,
+            )
+            if not path:
+                self.send_json({"ok": False, "error": "归档图片不存在"}, 404)
+                return
+            body = path.read_bytes()
+            content_type = "image/png"
+            if thumb:
+                try:
+                    from PIL import Image
+
+                    image = Image.open(path)
+                    image.thumbnail((900, 900))
+                    buffer = io.BytesIO()
+                    image.convert("RGB").save(buffer, "JPEG", quality=82, optimize=True)
+                    body = buffer.getvalue()
+                    content_type = "image/jpeg"
+                except Exception:
+                    pass
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/api/asset_gen/share_file":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            name = (query.get("name") or [""])[0]
+            path = pipeline.asset_gen_share_file(run_id, name)
+            if not path:
+                self.send_json({"ok": False, "error": "分享包不存在"}, 404)
+                return
+            body = path.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header(
+                "Content-Disposition",
+                f"attachment; filename*=UTF-8''{quote(path.name)}",
+            )
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/api/style":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            self.send_json(pipeline.style_state(run_id))
+            return
+        if parsed.path == "/api/style/file":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            name = (query.get("name") or [""])[0]
+            path = pipeline.style_file_path(run_id, name)
+            if not path:
+                self.send_json({"ok": False, "error": "风格垫图不存在"}, 404)
+                return
+            body = path.read_bytes()
+            content_type = {
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".webp": "image/webp",
+                ".gif": "image/gif",
+                ".bmp": "image/bmp",
+            }.get(path.suffix.lower(), "image/png")
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/api/style/prompts":
+            self.send_json(pipeline.style_prompts())
+            return
+        if parsed.path == "/api/style/library/images":
+            self.send_json(pipeline.style_library_images())
+            return
+        if parsed.path == "/api/style/library/file":
+            query = parse_qs(parsed.query)
+            name = (query.get("name") or [""])[0]
+            path = pipeline.style_library_image_path(name)
+            if not path:
+                self.send_json({"ok": False, "error": "历史垫图不存在"}, 404)
+                return
+            body = path.read_bytes()
+            content_type = {
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".webp": "image/webp",
+                ".gif": "image/gif",
+                ".bmp": "image/bmp",
+            }.get(path.suffix.lower(), "image/png")
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/api/pipeline/preview":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            filename = (query.get("file") or [""])[0]
+            thumb = (query.get("thumb") or [""])[0] == "1"
+            path = pipeline.previz_preview_path(run_id, filename)
+            if not path:
+                self.send_json({"ok": False, "error": "预览图不存在"}, 404)
+                return
+            body = path.read_bytes()
+            if thumb:
+                try:
+                    from PIL import Image
+
+                    image = Image.open(path)
+                    image.thumbnail((900, 900))
+                    buffer = io.BytesIO()
+                    image.convert("RGB").save(buffer, "JPEG", quality=82, optimize=True)
+                    body = buffer.getvalue()
+                    content_type = "image/jpeg"
+                except Exception:
+                    content_type = "image/png"
+            else:
+                content_type = "image/png"
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/api/pipeline/files":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            scope = (query.get("scope") or ["split"])[0]
+            self.send_json(pipeline.list_viewer_files(run_id, scope))
+            return
+        if parsed.path == "/api/pipeline/file":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            scope = (query.get("scope") or ["split"])[0]
+            relative = (query.get("path") or [""])[0]
+            self.send_json(pipeline.read_viewer_file(run_id, scope, relative))
+            return
+        if parsed.path == "/api/pipeline/file_raw":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            scope = (query.get("scope") or ["split"])[0]
+            relative = (query.get("path") or [""])[0]
+            thumb = (query.get("thumb") or [""])[0] == "1"
+            path = pipeline.viewer_file_path(run_id, scope, relative)
+            if not path or path.suffix.lower() not in pipeline.IMAGE_SUFFIXES:
+                self.send_json({"ok": False, "error": "图片不存在"}, 404)
+                return
+            body = path.read_bytes()
+            content_type = "image/png"
+            if thumb:
+                try:
+                    from PIL import Image
+
+                    image = Image.open(path)
+                    image.thumbnail((900, 900))
+                    buffer = io.BytesIO()
+                    image.convert("RGB").save(buffer, "JPEG", quality=82, optimize=True)
+                    body = buffer.getvalue()
+                    content_type = "image/jpeg"
+                except Exception:
+                    pass
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/api/pipeline/blueprint":
+            self.send_json(pipeline.blueprint())
+            return
+        if parsed.path == "/api/knowledge/stats":
+            self.send_json(pipeline.knowledge_stats())
+            return
+        if parsed.path == "/api/device/scan":
+            query = parse_qs(parsed.query)
+            force = (query.get("refresh") or [""])[0] == "1"
+            self.send_json(
+                device_registry.scan_for_client(
+                    str(self.client_address[0]),
+                    force=force,
+                )
+            )
+            return
+        if parsed.path == "/api/device/agent_setup":
+            lan = f"http://{lan_ip()}:{config.PORT}" if lan_ip() else ""
+            self.send_json(
+                device_registry.agent_setup(
+                    lan or self.request_base_url()
+                )
+            )
+            return
+        if parsed.path == "/api/device/agent_bundle":
+            archive = Path(__file__).resolve().parent.parent / "device_agent_bundle.zip"
+            if not archive.is_file():
+                self.send_json({"ok": False, "error": "设备代理包不存在"}, 404)
+                return
+            body = archive.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header(
+                "Content-Disposition",
+                "attachment; filename=device_agent_bundle.zip",
+            )
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/api/device/client_manifest":
+            token = str(self.headers.get("X-Device-Token", "") or "")
+            if not device_registry.check_token(token):
+                self.send_json({"ok": False, "error": "设备令牌无效"}, 403)
+                return
+            self.send_json(client_package.manifest())
+            return
+        if parsed.path == "/api/device/client_update":
+            token = str(self.headers.get("X-Device-Token", "") or "")
+            if not device_registry.check_token(token):
+                self.send_json({"ok": False, "error": "设备令牌无效"}, 403)
+                return
+            body = client_package.code_zip()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/api/device/client_exe":
+            token = str(self.headers.get("X-Device-Token", "") or "")
+            if not device_registry.check_token(token):
+                session = self.require_session(parsed)
+                if not session.get("ok"):
+                    self.send_json({"ok": False, "error": "设备令牌无效"}, 403)
+                    return
+            try:
+                body = client_package.exe_bytes()
+            except FileNotFoundError as exc:
+                self.send_json({"ok": False, "error": str(exc)}, 404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header(
+                "Content-Disposition",
+                "attachment; filename=WorkFlowDeviceClient.exe",
+            )
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/api/device/client_package":
+            lan = f"http://{lan_ip()}:{config.PORT}" if lan_ip() else ""
+            body, filename = client_package.package(
+                lan or self.request_base_url(),
+                device_registry.agent_token(),
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header(
+                "Content-Disposition",
+                f"attachment; filename={filename}",
+            )
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/api/pipeline/content":
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0]
+            stage = (query.get("stage") or [""])[0]
+            episode = (query.get("episode") or [None])[0]
+            self.send_json(pipeline.read_stage_content(run_id, stage, episode))
+            return
+        if parsed.path in {"/join", "/join/"}:
+            self.path = "/join.html" + (("?" + parsed.query) if parsed.query else "")
+        super().do_GET()
+
+    def do_POST(self) -> None:
+        parsed = normalize_api_path(urlparse(self.path))
+        pipeline.set_actor(self.request_actor(parsed))
+        if not self.require_cloud_auth(parsed):
+            return
+        if parsed.path == "/api/account/bootstrap":
+            try:
+                payload = self.read_json_body()
+            except Exception:
+                payload = {}
+            token = str(
+                payload.get("token")
+                or self.session_token(parsed)
+            )
+            is_local = str(self.client_address[0]) in {"127.0.0.1", "::1"}
+            result = accounts.bootstrap(
+                token,
+                allow_auto_login=(not config.REQUIRE_AUTH) or is_local,
+                device=self.request_device(),
+            )
+            headers = {}
+            session_token = str((result.get("session") or {}).get("token") or "")
+            if session_token:
+                headers["Set-Cookie"] = self.session_cookie(session_token)
+            elif result.get("requires_login"):
+                headers["Set-Cookie"] = self.clear_session_cookie()
+            self.send_json(result, headers=headers)
+            return
+
+        if parsed.path == "/api/account/login":
+            try:
+                payload = self.read_json_body()
+                result = accounts.login(
+                    payload.get("username", ""),
+                    payload.get("password", ""),
+                    device=self.request_device(),
+                )
+                headers = {}
+                session_token = str((result.get("session") or {}).get("token") or "")
+                if session_token:
+                    headers["Set-Cookie"] = self.session_cookie(session_token)
+                self.send_json(result, headers=headers)
+            except Exception as exc:
+                logger.exception("account login failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/account/refresh":
+            try:
+                result = accounts.refresh_session(
+                    self.session_token(parsed),
+                    self.request_device(),
+                )
+                headers = {}
+                session_token = str((result.get("session") or {}).get("token") or "")
+                if session_token:
+                    headers["Set-Cookie"] = self.session_cookie(session_token)
+                self.send_json(result, headers=headers)
+            except Exception as exc:
+                logger.exception("account refresh failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/account/sessions/revoke":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    accounts.revoke_session(
+                        self.session_token(parsed),
+                        payload.get("session_id", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("account session revoke failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/account/logout":
+            try:
+                payload = self.read_json_body()
+            except Exception:
+                payload = {}
+            token = str(
+                payload.get("token")
+                or self.session_token(parsed)
+            )
+            self.send_json(
+                accounts.logout(token),
+                headers={"Set-Cookie": self.clear_session_cookie()},
+            )
+            return
+
+        if parsed.path == "/api/account/profile":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    accounts.update_profile(
+                        self.session_token(parsed),
+                        payload,
+                    )
+                )
+            except Exception as exc:
+                logger.exception("account profile update failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/account/password":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    accounts.change_password(
+                        self.session_token(parsed),
+                        payload.get("current_password", ""),
+                        payload.get("new_password", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("account password update failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/team/invite":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    accounts.create_invite(
+                        self.session_token(parsed),
+                        payload.get("role", "editor"),
+                        int(payload.get("expires_hours", 72) or 72),
+                        int(payload.get("max_uses", 1) or 1),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("team invite failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/team/join":
+            try:
+                payload = self.read_json_body()
+                result = accounts.join_with_invite(
+                    payload.get("code", ""),
+                    payload.get("username", ""),
+                    payload.get("display_name", ""),
+                    payload.get("password", ""),
+                    device=self.request_device(),
+                )
+                headers = {}
+                session_token = str((result.get("session") or {}).get("token") or "")
+                if session_token:
+                    headers["Set-Cookie"] = self.session_cookie(session_token)
+                self.send_json(result, headers=headers)
+            except Exception as exc:
+                logger.exception("team join failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/team/members":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    accounts.create_member(
+                        self.session_token(parsed),
+                        payload.get("username", ""),
+                        payload.get("display_name", ""),
+                        payload.get("password", ""),
+                        payload.get("role", "editor"),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("team member create failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/team/members/role":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    accounts.update_member_role(
+                        self.session_token(parsed),
+                        payload.get("user_id", ""),
+                        payload.get("role", "editor"),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("team member role failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/team/members/remove":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    accounts.remove_member(
+                        self.session_token(parsed),
+                        payload.get("user_id", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("team member remove failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/team/members/password":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    accounts.reset_member_password(
+                        self.session_token(parsed),
+                        payload.get("user_id", ""),
+                        payload.get("new_password", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("team member password reset failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/team/members/reveal-password":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    accounts.reveal_member_password(
+                        self.session_token(parsed),
+                        payload.get("user_id", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("team member password reveal failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/team/presence":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    accounts.touch_presence(
+                        self.session_token(parsed),
+                        payload.get("project_id", ""),
+                        payload.get("activity", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("team presence failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/open":
+            try:
+                payload = self.read_json_body()
+            except Exception:
+                self.send_json({"ok": False, "error": "bad request"}, 400)
+                return
+            result = actions.open_workflow_target(
+                payload.get("id", ""),
+                payload.get("action", ""),
+            )
+            self.send_json(result, 200 if result.get("ok") else 404)
+            return
+
+        if parsed.path == "/api/agent/chat":
+            try:
+                payload = self.read_json_body()
+                messages = payload.get("messages") or []
+                model_id = payload.get("model") or agent.DEFAULT_MODEL
+                if not isinstance(messages, list) or not messages:
+                    raise ValueError("messages 为空")
+                result = agent.chat(
+                    messages=messages,
+                    model_id=model_id,
+                    status_provider=build_status,
+                )
+                self.send_json(result)
+            except Exception as exc:
+                logger.exception("agent chat failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/agent/execute":
+            try:
+                payload = self.read_json_body()
+                result = agent.execute_action(
+                    payload.get("tool", ""),
+                    payload.get("args") or {},
+                )
+                self.send_json(result, 200 if result.get("ok") else 400)
+            except Exception as exc:
+                logger.exception("agent execute failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/agent/models/add":
+            try:
+                payload = self.read_json_body()
+                self.send_json(model_registry.add_or_update(payload))
+            except Exception as exc:
+                logger.exception("model add failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/agent/models/check":
+            try:
+                payload = self.read_json_body()
+                model_id = str(payload.get("id") or "").strip()
+                if model_id:
+                    self.send_json(model_registry.check(model_id))
+                else:
+                    self.send_json({"ok": True, "items": model_registry.check_all()})
+            except Exception as exc:
+                logger.exception("model check failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/capabilities/run":
+            try:
+                payload = self.read_json_body()
+                result = capabilities.run(
+                    payload.get("id", ""),
+                    payload.get("args") or {},
+                    apply=bool(payload.get("apply")),
+                )
+                self.send_json(result)
+            except Exception as exc:
+                logger.exception("capability run failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/doc/read":
+            try:
+                payload = self.read_json_body()
+                result = documents.read_doc(
+                    payload.get("path", ""),
+                    int(payload.get("max_chars") or 50000),
+                )
+                self.send_json(result)
+            except Exception as exc:
+                logger.exception("doc read failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/doc/save":
+            try:
+                payload = self.read_json_body()
+                result = documents.save_doc(
+                    payload.get("path", ""),
+                    payload.get("content", ""),
+                )
+                self.send_json(result)
+            except Exception as exc:
+                logger.exception("doc save failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/open_output":
+            try:
+                payload = self.read_json_body()
+                target = Path(payload.get("path", "")).resolve()
+                root = (config.WORKSPACE / "_inbox" / "model_tasks").resolve()
+                if not target.is_relative_to(root):
+                    self.send_json({"ok": False, "error": "只允许打开模型输出目录"}, 403)
+                    return
+                result = actions.open_path(target)
+                self.send_json(result, 200 if result.get("ok") else 404)
+            except Exception as exc:
+                logger.exception("open output failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/projects/chat":
+            try:
+                payload = self.read_json_body()
+                project_id = payload.get("project_id", "")
+                project = projects.get_project(project_id)
+                if not project:
+                    self.send_json({"ok": False, "error": "项目不存在"}, 404)
+                    return
+                messages = payload.get("messages") or []
+                if not isinstance(messages, list) or not messages:
+                    raise ValueError("messages 为空")
+                model_id = payload.get("model") or agent.DEFAULT_MODEL
+                result = agent.chat(
+                    messages=messages,
+                    model_id=model_id,
+                    status_provider=build_status,
+                    project=project,
+                )
+                clean = []
+                for message in messages[-40:]:
+                    role = message.get("role")
+                    if role not in {"user", "assistant"}:
+                        continue
+                    clean.append(
+                        {
+                            "role": role,
+                            "content": message.get("content", ""),
+                            "tool_calls": message.get("tool_calls"),
+                            "pending_actions": message.get("pending_actions"),
+                        }
+                    )
+                assistant_message = {
+                    "role": "assistant",
+                    "content": result.get("reply", ""),
+                    "tool_calls": result.get("tool_calls", []),
+                    "pending_actions": result.get("pending_actions", []),
+                }
+                thread = projects.save_thread(project_id, clean + [assistant_message])
+                self.send_json({"ok": True, **result, "thread": thread})
+            except Exception as exc:
+                logger.exception("project chat failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/projects/clear":
+            try:
+                payload = self.read_json_body()
+                project_id = payload.get("project_id", "")
+                if not projects.get_project(project_id):
+                    self.send_json({"ok": False, "error": "项目不存在"}, 404)
+                    return
+                self.send_json({"ok": True, **projects.clear_thread(project_id)})
+            except Exception as exc:
+                logger.exception("project clear failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/projects/save":
+            try:
+                payload = self.read_json_body()
+                project_id = payload.get("project_id", "")
+                if not projects.get_project(project_id):
+                    self.send_json({"ok": False, "error": "项目不存在"}, 404)
+                    return
+                messages = payload.get("messages") or []
+                self.send_json(
+                    {"ok": True, **projects.save_thread(project_id, messages)}
+                )
+            except Exception as exc:
+                logger.exception("project save failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/projects/open":
+            try:
+                payload = self.read_json_body()
+                project = projects.get_project(payload.get("project_id", ""))
+                if not project:
+                    self.send_json({"ok": False, "error": "项目不存在"}, 404)
+                    return
+                kind = payload.get("kind", "")
+                path_key = {
+                    "script": "script_dir",
+                    "assets": "asset_dir",
+                    "storyboard": "storyboard_dir",
+                    "deliver": "deliver_dir",
+                }.get(kind)
+                if not path_key:
+                    self.send_json({"ok": False, "error": "kind 不合法"}, 400)
+                    return
+                target = Path(project.get("paths", {}).get(path_key, ""))
+                result = actions.open_path(target)
+                self.send_json(result, 200 if result.get("ok") else 404)
+            except Exception as exc:
+                logger.exception("project open failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/upload":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0:
+                    raise ValueError("文件为空")
+                data = self.rfile.read(length)
+                filename = unquote(self.headers.get("X-Filename", "script.docx"))
+                drama = unquote(self.headers.get("X-Drama", ""))
+                style = (self.headers.get("X-Style") or "real").strip().lower()
+                episode = (self.headers.get("X-Episode") or "01").strip()
+                state = pipeline.create_run(drama, style, filename, data)
+                state["selected_episode"] = episode
+                pipeline._save(state)
+                self.send_json({"ok": True, "state": state})
+            except Exception as exc:
+                logger.exception("pipeline upload failed")
+                self.send_json({"ok": False, "error": str(exc)}, 400)
+            return
+
+        if parsed.path == "/api/pipeline/run":
+            try:
+                payload = self.read_json_body()
+                result = pipeline.run_stage(
+                    payload.get("id", ""),
+                    payload.get("stage", ""),
+                    apply=bool(payload.get("apply")),
+                    episode=payload.get("episode"),
+                    model=payload.get("model"),
+                    preserve_assets=payload.get("preserve_assets") or "none",
+                )
+                self.send_json(result)
+            except Exception as exc:
+                logger.exception("pipeline run failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/note":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.add_note(
+                        payload.get("id", ""),
+                        payload.get("text", ""),
+                        payload.get("model"),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("pipeline note failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/chat":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.chat(
+                        payload.get("id", ""),
+                        payload.get("message", ""),
+                        payload.get("model"),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("pipeline chat failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/episode":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.set_episode(
+                        payload.get("id", ""),
+                        payload.get("episode", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("pipeline episode failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/rollback":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.rollback_stage(
+                        payload.get("id", ""),
+                        payload.get("stage", ""),
+                        bool(payload.get("force")),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("pipeline rollback failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/style":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.change_style(
+                        payload.get("id", ""),
+                        payload.get("style", ""),
+                        bool(payload.get("force")),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("pipeline style change failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/manual":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.set_manual_stage(
+                        payload.get("id", ""),
+                        payload.get("stage", ""),
+                        payload.get("status", "done"),
+                        payload.get("note", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("pipeline manual failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/previz_batch/start":
+            try:
+                payload = self.read_json_body()
+                episodes = payload.get("episodes") or None
+                self.send_json(
+                    pipeline.start_previz_batch(payload.get("id", ""), episodes)
+                )
+            except Exception as exc:
+                logger.exception("previz batch start failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/previz_batch/confirm":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.confirm_previz_batch(payload.get("id", ""))
+                )
+            except Exception as exc:
+                logger.exception("previz batch confirm failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/previz_batch/rerun_missing":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.rerun_missing_asset_previz(
+                        payload.get("id", ""),
+                        payload.get("episodes") or None,
+                    )
+                )
+            except Exception as exc:
+                logger.exception("missing asset previz rerun failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/storyboard_batch/start":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.start_storyboard_batch(
+                        payload.get("id", ""),
+                        payload.get("episodes") or None,
+                        payload.get("model"),
+                        payload.get("concurrency"),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("storyboard batch start failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/storyboard_batch/resume":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.resume_storyboard_batch(
+                        payload.get("id", ""),
+                        payload.get("model"),
+                        payload.get("concurrency"),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("storyboard batch resume failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/storyboard_missing/apply":
+            try:
+                payload = self.read_json_body()
+                items = payload.get("items")
+                if not isinstance(items, list):
+                    items = None
+                self.send_json(
+                    pipeline.asset_gen_add_missing(
+                        payload.get("id", ""),
+                        items,
+                    )
+                )
+            except Exception as exc:
+                logger.exception("storyboard missing apply failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/storyboard_missing/rerun":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.rerun_missing_asset_storyboards(
+                        payload.get("id", ""),
+                        payload.get("episodes") or None,
+                        payload.get("model"),
+                        payload.get("concurrency"),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("storyboard missing rerun failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/storyboard_batch/confirm":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.confirm_storyboard_batch(
+                        payload.get("id", ""),
+                        payload.get("episodes") or None,
+                    )
+                )
+            except Exception as exc:
+                logger.exception("storyboard batch confirm failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/storyboard_repair":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.repair_storyboard(
+                        payload.get("id", ""),
+                        payload.get("episode"),
+                        payload.get("model"),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("storyboard repair failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/storyboard_repair/confirm":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.confirm_storyboard_repair(payload.get("id", ""))
+                )
+            except Exception as exc:
+                logger.exception("storyboard repair confirm failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/storyboard_repair/recheck":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.recheck_storyboard_repair(payload.get("id", ""))
+                )
+            except Exception as exc:
+                logger.exception("storyboard repair recheck failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/storyboard_repair/discard":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.discard_storyboard_repair(payload.get("id", ""))
+                )
+            except Exception as exc:
+                logger.exception("storyboard repair discard failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/hanshuang/import_storyboards":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    hanshuang_import.import_storyboards(
+                        payload.get("id", ""),
+                        apply=bool(payload.get("apply")),
+                        grouping=payload.get("grouping") or "episode",
+                        episodes=payload.get("episodes") or None,
+                        custom_groups=payload.get("custom_groups") or None,
+                        asset_region=payload.get("asset_region") or "all",
+                        overwrite=bool(payload.get("overwrite")),
+                        plan_token=payload.get("plan_token"),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("hanshuang storyboard import failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/hanshuang/backup":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    hanshuang_import.backup_with_event(payload.get("id", ""))
+                )
+            except Exception as exc:
+                logger.exception("hanshuang backup failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/hanshuang/fix_imported_status":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    hanshuang_import.fix_imported_status(
+                        payload.get("id", ""),
+                        apply=bool(payload.get("apply")),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("hanshuang imported status fix failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/hanshuang/import_assets":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    hanshuang_import.import_assets(
+                        payload.get("id", ""),
+                        region=payload.get("region") or "cn",
+                        apply=bool(payload.get("apply")),
+                        plan_token=payload.get("plan_token"),
+                        limit=payload.get("limit"),
+                        names=payload.get("names") or None,
+                    )
+                )
+            except Exception as exc:
+                logger.exception("hanshuang asset import failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/hanshuang/dedupe_assets":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    hanshuang_import.dedupe_assets(
+                        payload.get("id", ""),
+                        region=payload.get("region") or "cn",
+                        apply=bool(payload.get("apply")),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("hanshuang asset dedupe failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/voice/plan":
+            try:
+                payload = self.read_json_body()
+                self.send_json(voice_workbench.plan_voice(payload.get("id", "")))
+            except Exception as exc:
+                logger.exception("voice plan failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/voice/create_group":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    voice_workbench.create_group(
+                        payload.get("id", ""),
+                        payload.get("plan_token", ""),
+                        apply=bool(payload.get("apply")),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("voice group creation failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/voice/status":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    voice_workbench.voice_status(payload.get("id", ""))
+                )
+            except Exception as exc:
+                logger.exception("voice status failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/voice/extract":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    voice_workbench.extract_voices(
+                        payload.get("id", ""),
+                        apply=bool(payload.get("apply")),
+                        region=payload.get("region") or "cn",
+                    )
+                )
+            except Exception as exc:
+                logger.exception("voice extraction failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/qc/scan":
+            try:
+                payload = self.read_json_body()
+                limit = payload.get("limit")
+                if limit in (None, "", "all"):
+                    limit = None
+                else:
+                    limit = max(1, int(limit))
+                self.send_json(
+                    video_qc.scan(payload.get("id", ""), limit=limit)
+                )
+            except Exception as exc:
+                logger.exception("output QC scan failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/qc/report":
+            try:
+                payload = self.read_json_body()
+                self.send_json(video_qc.report(payload.get("id", "")))
+            except Exception as exc:
+                logger.exception("output QC report failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/qc/open":
+            try:
+                payload = self.read_json_body()
+                data = video_qc.report(payload.get("id", ""))
+                if not data.get("ok"):
+                    self.send_json(data)
+                    return
+                report_path = Path(data["report"]["report_md"])
+                self.send_json(actions.open_path(report_path.parent))
+            except Exception as exc:
+                logger.exception("output QC open failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/sync":
+            try:
+                payload = self.read_json_body()
+                self.send_json(pipeline.asset_gen_sync(payload.get("id", "")))
+            except Exception as exc:
+                logger.exception("asset gen sync failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/share":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_share(
+                        payload.get("id", ""),
+                        payload.get("keys") or [],
+                    )
+                )
+            except Exception as exc:
+                logger.exception("asset gen share failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/hanshuang_bundle":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_hanshuang_bundle(
+                        payload.get("id", ""),
+                        payload.get("keys") or None,
+                        payload.get("region") or "cn",
+                    )
+                )
+            except Exception as exc:
+                logger.exception("asset hanshuang bundle failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/hanshuang_bundle_import":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_import_hanshuang_bundle(
+                        payload.get("id", ""),
+                        payload.get("keys") or None,
+                        payload.get("region") or "cn",
+                        create_project=bool(payload.get("create_project", True)),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("asset hanshuang bundle import failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/share_open":
+            try:
+                payload = self.read_json_body()
+                directory = pipeline.asset_gen_share_dir(payload.get("id", ""))
+                if not directory:
+                    self.send_json({"ok": False, "error": "分享目录不存在"}, 404)
+                    return
+                result = actions.open_path(directory)
+                self.send_json(result, 200 if result.get("ok") else 404)
+            except Exception as exc:
+                logger.exception("asset gen share open failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/generate":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_generate(
+                        payload.get("id", ""),
+                        payload.get("types") or None,
+                        int(payload.get("limit") or 12),
+                        int(payload.get("batch_num") or 1),
+                        payload.get("items") or None,
+                    )
+                )
+            except Exception as exc:
+                logger.exception("asset gen generate failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/poll":
+            try:
+                payload = self.read_json_body()
+                self.send_json(pipeline.asset_gen_poll(payload.get("id", "")))
+            except Exception as exc:
+                logger.exception("asset gen poll failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/approve_group":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_approve_group(
+                        payload.get("id", ""),
+                        payload.get("group", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("asset gen group approval failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/regenerate_group":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_regenerate_group(
+                        payload.get("id", ""),
+                        payload.get("group", ""),
+                        int(payload.get("batch_num") or 1),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("asset gen group regeneration failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/repair":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_quick_modify(
+                        payload.get("id", ""),
+                        payload.get("path", ""),
+                        payload.get("instruction", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("asset gen repair failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/enhance":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_enhance(
+                        payload.get("id", ""),
+                        payload.get("path", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("asset enhancement failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/photoshop_open":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_photoshop_open(
+                        payload.get("id", ""),
+                        payload.get("path", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("photoshop open failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/photoshop_collect":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_photoshop_collect(
+                        payload.get("id", ""),
+                        payload.get("token", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("photoshop collect failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/photoshop_cancel":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_photoshop_cancel(
+                        payload.get("id", ""),
+                        payload.get("token", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("photoshop cancel failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/style/save":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.style_save(
+                        payload.get("id", ""),
+                        payload.get("prompts") or {},
+                        payload.get("images") or [],
+                    )
+                )
+            except Exception as exc:
+                logger.exception("style save failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/style/prompts":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.style_prompt_save(
+                        payload.get("name", ""),
+                        payload.get("prompt", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("style prompt save failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/style/library/use":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.style_library_use(
+                        payload.get("run_id", ""),
+                        payload.get("name", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("style library use failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/style/upload":
+            try:
+                query = parse_qs(parsed.query)
+                run_id = (query.get("id") or [""])[0]
+                length = int(self.headers.get("Content-Length", "0"))
+                if not run_id or length <= 0:
+                    raise ValueError("缺少项目或图片")
+                if length > 25 * 1024 * 1024:
+                    raise ValueError("单张垫图不能超过 25MB")
+                data = self.rfile.read(length)
+                filename = unquote(self.headers.get("X-Filename", "style.png"))
+                self.send_json(pipeline.style_upload(run_id, filename, data))
+            except Exception as exc:
+                logger.exception("style upload failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/archive":
+            try:
+                payload = self.read_json_body()
+                self.send_json(pipeline.asset_gen_archive(payload.get("id", "")))
+            except Exception as exc:
+                logger.exception("asset gen archive failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/archive_restore":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_restore_archive(
+                        payload.get("id", ""),
+                        payload.get("items") or [],
+                        payload.get("mode") or "candidate",
+                    )
+                )
+            except Exception as exc:
+                logger.exception("asset archive restore failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/confirm":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_confirm(
+                        payload.get("id", ""),
+                        bool(payload.get("force")),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("asset gen confirm failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/sync_finals":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_sync_finals(
+                        payload.get("id", ""),
+                        payload.get("items") or None,
+                    )
+                )
+            except Exception as exc:
+                logger.exception("asset gen sync finals failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/pick":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_pick(
+                        payload.get("id", ""),
+                        payload.get("path", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("asset gen pick failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/pick_many":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.asset_gen_pick_many(
+                        payload.get("id", ""),
+                        payload.get("paths") or [],
+                    )
+                )
+            except Exception as exc:
+                logger.exception("asset gen batch pick failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/asset_gen/import":
+            try:
+                query = parse_qs(parsed.query)
+                run_id = (query.get("id") or [""])[0]
+                length = int(self.headers.get("Content-Length", "0"))
+                if not run_id or length <= 0:
+                    raise ValueError("缺少项目或文件")
+                data = self.rfile.read(length)
+                filename = unquote(self.headers.get("X-Filename", "asset.png"))
+                self.send_json(pipeline.asset_gen_import(run_id, filename, data))
+            except Exception as exc:
+                logger.exception("asset gen import failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/confirm":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.confirm_stage(
+                        payload.get("id", ""),
+                        payload.get("stage", ""),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("pipeline confirm failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/save":
+            try:
+                payload = self.read_json_body()
+                self.send_json(
+                    pipeline.save_stage_content(
+                        payload.get("id", ""),
+                        payload.get("stage", ""),
+                        payload.get("content", ""),
+                        payload.get("episode"),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("pipeline save failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/open":
+            try:
+                payload = self.read_json_body()
+                result = pipeline.open_stage(
+                    payload.get("id", ""),
+                    payload.get("stage", ""),
+                )
+                self.send_json(result, 200 if result.get("ok") else 404)
+            except Exception as exc:
+                logger.exception("pipeline open failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/pipeline/open_file":
+            try:
+                payload = self.read_json_body()
+                result = pipeline.open_viewer_file(
+                    payload.get("id", ""),
+                    payload.get("scope", ""),
+                    payload.get("path", ""),
+                )
+                self.send_json(result, 200 if result.get("ok") else 404)
+            except Exception as exc:
+                logger.exception("pipeline open_file failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path in {"/api/share/copy_image", "/api/share/wechat"}:
+            try:
+                payload = self.read_json_body()
+                image_path = pipeline.viewer_file_path(
+                    payload.get("id", ""),
+                    payload.get("scope", ""),
+                    payload.get("path", ""),
+                )
+                if not image_path:
+                    self.send_json({"ok": False, "error": "图片不存在"}, 404)
+                    return
+                result = wechat_share.copy_image_for_wechat(image_path)
+                self.send_json(result, 200 if result.get("ok") else 500)
+            except Exception as exc:
+                logger.exception("copy image for WeChat failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/knowledge/open":
+            result = actions.open_path(config.MANJU / "00_流程文档")
+            self.send_json(result, 200 if result.get("ok") else 404)
+            return
+
+        if parsed.path == "/api/device/open":
+            try:
+                payload = self.read_json_body()
+                result = device_scan.open_directory(payload.get("key", ""))
+                self.send_json(result, 200 if result.get("ok") else 404)
+            except Exception as exc:
+                logger.exception("device open failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/device/register":
+            try:
+                token = str(self.headers.get("X-Device-Token", "") or "")
+                if not device_registry.check_token(token):
+                    self.send_json({"ok": False, "error": "设备代理令牌无效"}, 403)
+                    return
+                payload = self.read_json_body()
+                self.send_json(
+                    device_registry.register(
+                        payload,
+                        str(self.client_address[0]),
+                    )
+                )
+            except Exception as exc:
+                logger.exception("device register failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        self.send_json({"ok": False, "error": "not found"}, 404)
+
+    def log_message(self, fmt: str, *args) -> None:
+        logger.info("[console] " + fmt % args)
+
+
+def open_app(url: str) -> None:
+    if EDGE.exists():
+        subprocess.Popen(
+            [str(EDGE), f"--app={url}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    else:
+        webbrowser.open(url)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="工作流总控台")
+    parser.add_argument("--port", type=int, default=config.PORT)
+    parser.add_argument("--host", default=config.HOST)
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+
+    if not WORKFLOWS_FILE.exists():
+        print(f"缺少数据文件：{WORKFLOWS_FILE}")
+        return 1
+
+    try:
+        workflows = load_workflows()
+    except Exception as exc:
+        print(f"工作流数据读取失败：{exc}")
+        return 1
+
+    display_host = args.host
+    if display_host in {"0.0.0.0", "::"}:
+        display_host = lan_ip() or "127.0.0.1"
+    if port_open(args.port, host=display_host):
+        print(f"端口 {args.port} 已有服务在运行，直接打开：http://{display_host}:{args.port}/")
+        if not args.no_browser:
+            open_app(f"http://{display_host}:{args.port}/")
+        return 0
+
+    try:
+        recovered = pipeline.recover_interrupted_runs()
+        if recovered:
+            logger.warning("recovered interrupted runs: %s", ", ".join(recovered))
+            print(f"已恢复中断的任务：{len(recovered)} 个")
+    except Exception:
+        logger.exception("interrupted run recovery failed")
+
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    url = f"http://{display_host}:{args.port}/"
+    print(f"工作流总控台：{url}")
+    logger.info(
+        "server start %s bind=%s:%s auth=%s workflows=%d",
+        url,
+        args.host,
+        args.port,
+        config.REQUIRE_AUTH,
+        len(workflows),
+    )
+    print(f"工作流数量：{len(workflows)}")
+    if args.host in {"0.0.0.0", "::"}:
+        print(f"局域网协同地址：{url}")
+        print(
+            "登录保护："
+            + ("已开启" if config.REQUIRE_AUTH else "未开启（仅建议可信局域网）")
+        )
+    print("只读面板，不写生产数据。Ctrl+C 退出。")
+
+    if not args.no_browser:
+        threading.Timer(0.6, lambda: open_app(url)).start()
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已停止。")
+        logger.info("server stopped")
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

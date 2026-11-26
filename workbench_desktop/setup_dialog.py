@@ -1,0 +1,278 @@
+# -*- coding: utf-8 -*-
+"""First-run setup for the WorkFlow Workbench desktop package."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import time
+import sys
+import tkinter as tk
+import urllib.request
+import zipfile
+from pathlib import Path
+from tkinter import filedialog, messagebox
+
+
+APP_TITLE = "WorkFlow 工作台 · 安装"
+ROOT = Path(__file__).resolve().parent
+PAYLOAD_DIR = ROOT.parent / "workbench_package"
+if getattr(sys, "frozen", False):
+    ROOT = Path(getattr(sys, "_MEIPASS", ROOT))
+    PAYLOAD_DIR = ROOT / "payload"
+APPDATA = Path(os.environ.get("APPDATA", str(Path.home())))
+CONFIG_DIR = APPDATA / "WorkFlowWorkbench"
+CONFIG_FILE = CONFIG_DIR / "shell.json"
+DEFAULT_STORAGE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "WorkFlowWorkbench"
+DEFAULT_INSTALL = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Programs" / "WorkFlowWorkbench"
+
+
+def find_pythonw() -> str:
+    candidates = [
+        Path(os.environ.get("LOCALAPPDATA", ""))
+        / "Programs"
+        / "Python"
+        / "Python312"
+        / "pythonw.exe",
+        Path(shutil.which("pythonw.exe") or ""),
+        Path(shutil.which("python.exe") or ""),
+    ]
+    return next((str(p) for p in candidates if p and p.is_file()), "")
+
+
+def create_shortcut(target: Path, shortcut: Path) -> bool:
+    shortcut.parent.mkdir(parents=True, exist_ok=True)
+    script = (
+        "$ws = New-Object -ComObject WScript.Shell; "
+        f"$s = $ws.CreateShortcut('{shortcut}'); "
+        f"$s.TargetPath = '{target}'; "
+        f"$s.WorkingDirectory = '{target.parent}'; "
+        f"$s.IconLocation = '{target},0'; "
+        "$s.Save();"
+    )
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", script],
+            capture_output=True,
+            creationflags=flags,
+            timeout=20,
+        )
+        return shortcut.is_file()
+    except Exception:
+        return False
+
+
+class SetupWindow:
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.root.title(APP_TITLE)
+        self.root.geometry("680x560")
+        self.root.configure(bg="#101013")
+        header = tk.Frame(self.root, bg="#101013", padx=28, pady=22)
+        header.pack(fill="x")
+        tk.Label(header, text="安装 WorkFlow 工作台", bg="#101013", fg="#f5f5f7", font=("Microsoft YaHei UI", 20, "bold"), anchor="w").pack(fill="x")
+        tk.Label(header, text="选择安装位置后，安装程序会自动释放工作台、写入配置并启动。", bg="#101013", fg="#9a9aa3", font=("Microsoft YaHei UI", 9), anchor="w").pack(fill="x", pady=(6, 0))
+        form = tk.Frame(self.root, bg="#17171b", highlightbackground="#2c2c33", highlightthickness=1, padx=22, pady=18)
+        form.pack(fill="x", padx=28)
+        self.server_dir = self._field(form, "安装位置", str(DEFAULT_INSTALL), browse="dir")
+        self.python_mode = tk.StringVar(value="download")
+        python_block = tk.Frame(form, bg="#17171b")
+        python_block.pack(fill="x", pady=(0, 10))
+        tk.Label(python_block, text="Python 运行环境", bg="#17171b", fg="#9a9aa3", font=("Microsoft YaHei UI", 9), anchor="w").pack(fill="x")
+        tk.Radiobutton(python_block, text="自动下载嵌入式 Python（推荐，无需安装）", variable=self.python_mode, value="download", bg="#17171b", fg="#f5f5f7", selectcolor="#1d1d22", activebackground="#17171b", activeforeground="#f5f5f7", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+        tk.Radiobutton(python_block, text="使用本机 pythonw.exe", variable=self.python_mode, value="local", bg="#17171b", fg="#f5f5f7", selectcolor="#1d1d22", activebackground="#17171b", activeforeground="#f5f5f7", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+        self.pythonw = self._field(python_block, "本机 pythonw.exe 路径", find_pythonw(), browse="file")
+        self.storage = self._field(form, "桌面壳数据位置", str(APPDATA / "WorkFlowWorkbench"), browse="dir")
+        self.port = self._field(form, "端口", "8898")
+        self.hotkey = self._field(form, "全局快捷键", "ctrl+alt+w")
+        self.cloud_url = self._field(form, "云端反馈地址", "http://192.168.11.19:8898")
+        self.device_name = self._field(form, "设备备注名", socket.gethostname())
+        self.shortcut_var = tk.BooleanVar(value=True)
+        self.autostart_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(form, text="创建桌面快捷方式", variable=self.shortcut_var, bg="#17171b", fg="#f5f5f7", selectcolor="#1d1d22", activebackground="#17171b", activeforeground="#f5f5f7", font=("Microsoft YaHei UI", 9)).pack(anchor="w", pady=(0, 4))
+        tk.Checkbutton(form, text="开机自动启动", variable=self.autostart_var, bg="#17171b", fg="#f5f5f7", selectcolor="#1d1d22", activebackground="#17171b", activeforeground="#f5f5f7", font=("Microsoft YaHei UI", 9)).pack(anchor="w")
+        self.status = tk.Label(self.root, text="", bg="#101013", fg="#9a9aa3", font=("Microsoft YaHei UI", 9), anchor="w")
+        self.status.pack(fill="x", padx=28, pady=(12, 0))
+        actions = tk.Frame(self.root, bg="#101013", padx=28, pady=14)
+        actions.pack(fill="x")
+        tk.Button(actions, text="保存并启动", command=self.install, bg="#0a84ff", fg="#fff", relief="flat", padx=20, pady=9, font=("Microsoft YaHei UI", 10, "bold"), cursor="hand2").pack(side="right")
+        tk.Button(actions, text="退出", command=self.root.destroy, bg="#1d1d22", fg="#f5f5f7", relief="flat", padx=16, pady=9, font=("Microsoft YaHei UI", 10), cursor="hand2").pack(side="right", padx=(0, 8))
+
+    def _field(self, parent, label, value, browse=None):
+        tk.Label(parent, text=label, bg="#17171b", fg="#9a9aa3", font=("Microsoft YaHei UI", 9), anchor="w").pack(fill="x")
+        row = tk.Frame(parent, bg="#17171b")
+        row.pack(fill="x", pady=(4, 12))
+        entry = tk.Entry(row, bg="#1d1d22", fg="#f5f5f7", insertbackground="#f5f5f7", relief="flat", font=("Microsoft YaHei UI", 10))
+        entry.insert(0, value)
+        entry.pack(side="left", fill="x", expand=True, ipady=6)
+        if browse:
+            tk.Button(row, text="选择", command=lambda: self._browse(entry, browse), bg="#1d1d22", fg="#f5f5f7", relief="flat", padx=10, pady=5, cursor="hand2").pack(side="right", padx=(8, 0))
+        return entry
+
+    def _browse(self, entry, kind):
+        if kind == "dir":
+            selected = filedialog.askdirectory(title="选择目录")
+        else:
+            selected = filedialog.askopenfilename(title="选择 pythonw.exe", filetypes=[("pythonw", "pythonw.exe")])
+        if selected:
+            entry.delete(0, "end")
+            entry.insert(0, selected)
+
+    def install(self):
+        install_dir = Path(self.server_dir.get().strip())
+        storage = Path(self.storage.get().strip())
+        try:
+            port = int(self.port.get().strip())
+        except ValueError:
+            self.status.configure(text="端口必须是数字", fg="#e07a7a")
+            return
+        hotkey = self.hotkey.get().strip()
+        if not install_dir.name or install_dir.name.lower() in {"windows", "program files", "program files (x86)"}:
+            self.status.configure(text="请选择一个专用空文件夹作为安装位置", fg="#e07a7a")
+            return
+        try:
+            install_dir.mkdir(parents=True, exist_ok=True)
+            storage.mkdir(parents=True, exist_ok=True)
+            source = PAYLOAD_DIR / "workflow_console"
+            target = install_dir / "workflow_console"
+            if target.exists():
+                self.status.configure(text="安装位置已有 workflow_console，请选择新的空文件夹", fg="#e07a7a")
+                return
+            self.status.configure(text="正在释放工作台文件…", fg="#9a9aa3")
+            shutil.copytree(source, target)
+            if self.python_mode.get() == "download":
+                pythonw = self.download_embedded_python(install_dir)
+                if not pythonw:
+                    return
+            else:
+                pythonw = Path(self.pythonw.get().strip())
+                if not pythonw.is_file():
+                    self.status.configure(text="pythonw.exe 不存在", fg="#e07a7a")
+                    return
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            CONFIG_FILE.write_text(
+                json.dumps(
+                    {
+                        "server_dir": str(target),
+                        "pythonw": str(pythonw),
+                        "port": port,
+                        "hotkey": hotkey,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            shell = install_dir / "WorkFlowWorkbench.exe"
+            shell_source = PAYLOAD_DIR / "WorkFlowWorkbench.exe"
+            if shell_source.is_file():
+                shutil.copy2(shell_source, shell)
+            if self.shortcut_var.get():
+                create_shortcut(shell, Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop" / "WorkFlow 工作台.lnk")
+            if self.autostart_var.get():
+                create_shortcut(
+                    shell,
+                    APPDATA / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "WorkFlow 工作台.lnk",
+                )
+            cloud_ok, cloud_message = self.register_to_cloud(
+                str(self.cloud_url.get().strip()),
+                target,
+                port,
+            )
+            if cloud_ok:
+                self.status.configure(text="安装完成；云端反馈成功", fg="#56c98a")
+            else:
+                self.status.configure(text=f"安装完成；云端反馈失败：{cloud_message}", fg="#d5a750")
+            subprocess.Popen([str(shell)])
+            self.root.after(400, self.root.destroy)
+        except Exception as exc:
+            self.status.configure(text=f"安装失败：{exc}", fg="#e07a7a")
+
+    def download_embedded_python(self, install_dir: Path) -> Path | None:
+        python_dir = install_dir / "python"
+        python_dir.mkdir(parents=True, exist_ok=True)
+        zip_path = python_dir / "python-embed.zip"
+        try:
+            self.status.configure(text="正在下载嵌入式 Python…", fg="#9a9aa3")
+            self.root.update_idletasks()
+            with urllib.request.urlopen(EMBEDDED_PYTHON_URL, timeout=120) as response:
+                zip_path.write_bytes(response.read())
+            self.status.configure(text="正在解压嵌入式 Python…", fg="#9a9aa3")
+            self.root.update_idletasks()
+            with zipfile.ZipFile(zip_path) as archive:
+                archive.extractall(python_dir)
+            zip_path.unlink()
+            exe = python_dir / "python.exe"
+            if not exe.is_file():
+                self.status.configure(text="嵌入式 Python 解压失败", fg="#e07a7a")
+                return None
+            return exe
+        except Exception as exc:
+            self.status.configure(text=f"下载 Python 失败：{exc}", fg="#e07a7a")
+            return None
+
+    def register_to_cloud(self, base_url: str, target: Path, port: int):
+        base_url = base_url.rstrip("/")
+        hostname = socket.gethostname()
+        local_ip = self.local_ip()
+        payload = {
+            "device": {
+                "hostname": hostname,
+                "username": os.environ.get("USERNAME", ""),
+                "os": f"Windows {os.sys.getwindowsversion().major}.{os.sys.getwindowsversion().minor}",
+                "arch": os.environ.get("PROCESSOR_ARCHITECTURE", ""),
+                "local_ip": local_ip,
+            },
+            "software": [
+                {
+                    "id": "workflow_workbench",
+                    "name": "WorkFlow 工作台",
+                    "category": "桌面客户端",
+                    "installed": True,
+                    "running": False,
+                    "version": "1.0.0",
+                    "exe": str(target.parent / "WorkFlowWorkbench.exe"),
+                    "detail": f"端口 {port} · 单 EXE 安装",
+                }
+            ],
+            "services": [
+                {"port": port, "online": False, "url": f"http://127.0.0.1:{port}"}
+            ],
+            "agent_version": "workbench-setup-1.0.0",
+            "install_dir": str(target.parent),
+            "installed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        request = urllib.request.Request(
+            base_url + "/api/device/register",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            return bool(result.get("ok")), result.get("error") or ""
+        except Exception as exc:
+            return False, str(exc)
+
+    def local_ip(self) -> str:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.connect(("8.8.8.8", 80))
+                return sock.getsockname()[0]
+        except OSError:
+            return "127.0.0.1"
+
+
+def main() -> None:
+    root = tk.Tk()
+    SetupWindow(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

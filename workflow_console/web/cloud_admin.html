@@ -1,0 +1,1438 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>云端协同 · 工作台</title>
+  <style>
+    :root {
+      --bg: #08090d;
+      --surface: rgba(29, 30, 36, 0.72);
+      --surface-soft: rgba(255, 255, 255, 0.045);
+      --line: rgba(255, 255, 255, 0.1);
+      --line-strong: rgba(255, 255, 255, 0.16);
+      --text: #f5f5f7;
+      --muted: #a1a1aa;
+      --soft: #71717a;
+      --blue: #0a84ff;
+      --blue-soft: rgba(10, 132, 255, 0.16);
+      --green: #55c98a;
+      --red: #ff7d86;
+      --amber: #ffd36a;
+      --radius: 26px;
+      --shadow: 0 28px 80px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      --glass: blur(34px) saturate(180%);
+    }
+
+    :root[data-theme="light"] {
+      --bg: #edf0f7;
+      --surface: rgba(255, 255, 255, 0.68);
+      --surface-soft: rgba(255, 255, 255, 0.42);
+      --line: rgba(60, 60, 67, 0.12);
+      --line-strong: rgba(60, 60, 67, 0.2);
+      --text: #111114;
+      --muted: #6e6e76;
+      --soft: #a0a0a8;
+      --blue: #0a84ff;
+      --blue-soft: rgba(10, 132, 255, 0.1);
+      --green: #2f9a63;
+      --red: #c64d58;
+      --amber: #a8782e;
+      --shadow: 0 24px 70px rgba(31, 39, 66, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.88);
+      --glass: blur(34px) saturate(180%);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { min-height: 100%; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(110% 70% at 6% -10%, rgba(10, 132, 255, 0.2) 0%, rgba(10, 132, 255, 0) 60%),
+        radial-gradient(80% 58% at 96% 4%, rgba(191, 90, 242, 0.13) 0%, rgba(191, 90, 242, 0) 62%),
+        radial-gradient(90% 70% at 50% 110%, rgba(64, 180, 190, 0.12) 0%, rgba(64, 180, 190, 0) 66%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display",
+        "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    :root[data-theme="light"] body {
+      background:
+        radial-gradient(110% 70% at 6% -10%, rgba(114, 164, 255, 0.34) 0%, rgba(114, 164, 255, 0) 60%),
+        radial-gradient(80% 58% at 96% 4%, rgba(255, 164, 218, 0.22) 0%, rgba(255, 164, 218, 0) 62%),
+        radial-gradient(90% 70% at 50% 110%, rgba(126, 224, 255, 0.26) 0%, rgba(126, 224, 255, 0) 66%),
+        linear-gradient(155deg, #f9fafe 0%, #eef1f7 52%, #e9edf5 100%);
+    }
+
+    button, input, select { font: inherit; }
+    button { color: inherit; }
+    .hidden { display: none !important; }
+
+    .shell {
+      width: min(1280px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: 18px 0 40px;
+    }
+
+    .glass {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--surface);
+      box-shadow: var(--shadow);
+      backdrop-filter: var(--glass);
+      -webkit-backdrop-filter: var(--glass);
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      padding: 14px 18px;
+      margin-bottom: 14px;
+    }
+
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand-mark {
+      width: 44px;
+      height: 44px;
+      display: grid;
+      place-items: center;
+      flex: 0 0 44px;
+      border-radius: 15px;
+      background: linear-gradient(145deg, #3ba4ff, #0a7df0 55%, #5e5ce6);
+      color: #fff;
+      font-size: 18px;
+      font-weight: 700;
+      box-shadow: 0 12px 30px rgba(10, 132, 255, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    }
+
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: 18px; font-weight: 650; letter-spacing: -0.02em; }
+    h2 { font-size: clamp(28px, 4vw, 42px); font-weight: 620; letter-spacing: -0.045em; }
+    h3 { font-size: 17px; font-weight: 620; letter-spacing: -0.02em; }
+    .sub, .kicker { color: var(--muted); font-size: 10px; }
+    .kicker { color: var(--soft); font-size: 8px; font-weight: 600; letter-spacing: 0.18em; }
+
+    .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+    .live-pill, .ghost-link, .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 34px;
+      padding: 0 11px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--surface-soft);
+      color: var(--muted);
+      font-size: 10px;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .live-pill i {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 10px color-mix(in srgb, var(--green) 70%, transparent);
+    }
+    .live-pill.offline i { background: var(--amber); }
+    .ghost-link:hover, .icon-btn:hover { border-color: var(--line-strong); color: var(--text); }
+    .icon-btn { width: 34px; padding: 0; font-size: 15px; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+      gap: 14px;
+    }
+
+    .hero { grid-column: 1 / -1; padding: 28px; }
+    .hero-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+    .hero-head h2 { margin-top: 5px; }
+    .hero-head .sub { margin-top: 7px; }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 24px;
+    }
+    .stat {
+      padding: 15px 16px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: var(--surface-soft);
+    }
+    .stat b { display: block; font-size: 30px; font-weight: 600; line-height: 1; letter-spacing: -0.04em; }
+    .stat span { display: block; margin-top: 6px; color: var(--muted); font-size: 9px; }
+
+    .url-box {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 12px;
+      padding: 11px 13px;
+      border: 1px solid var(--line);
+      border-radius: 15px;
+      background: var(--surface-soft);
+    }
+    .url-box > span { flex: 0 0 auto; color: var(--soft); font-size: 9px; }
+    .url-box code {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      color: var(--text);
+      font-size: 11px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .panel { padding: 20px; }
+    .section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .section-head > span { color: var(--soft); font-size: 9px; }
+
+    .member-list { display: flex; flex-direction: column; gap: 8px; }
+    .member-row {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 10px;
+      border: 1px solid transparent;
+      border-radius: 17px;
+      background: var(--surface-soft);
+    }
+    .member-row:hover { border-color: var(--line); }
+    .avatar {
+      width: 38px;
+      height: 38px;
+      display: grid;
+      place-items: center;
+      flex: 0 0 38px;
+      border-radius: 50%;
+      color: #fff;
+      font-size: 11px;
+      font-weight: 600;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+      position: relative;
+    }
+    .avatar .online-dot {
+      position: absolute;
+      right: -1px;
+      bottom: -1px;
+      width: 10px;
+      height: 10px;
+      border: 2px solid var(--bg);
+      border-radius: 50%;
+      background: var(--soft);
+    }
+    .avatar.online .online-dot { background: var(--green); }
+    .member-main { flex: 1; min-width: 0; }
+    .member-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .member-name b { overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+    .member-meta { margin-top: 3px; overflow: hidden; color: var(--muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+    .role-badge {
+      padding: 2px 6px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: var(--soft);
+      font-size: 8px;
+      white-space: nowrap;
+    }
+    .member-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+    .role-switch { display: inline-flex; padding: 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-soft); }
+    .role-switch button {
+      padding: 4px 7px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--soft);
+      font-size: 8px;
+      cursor: pointer;
+    }
+    .role-switch button.active { background: var(--blue); color: #fff; }
+    .member-actions .remove-btn { border: 0; background: transparent; color: var(--red); font-size: 9px; cursor: pointer; }
+    .member-actions .reset-btn { border: 0; background: transparent; color: var(--blue); font-size: 9px; cursor: pointer; }
+    .member-actions .reveal-btn { border: 0; background: transparent; color: var(--amber); font-size: 9px; cursor: pointer; }
+
+    .session-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 8px;
+    }
+    .session-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px;
+      border: 1px solid transparent;
+      border-radius: 16px;
+      background: var(--surface-soft);
+    }
+    .session-row:hover { border-color: var(--line); }
+    .session-icon {
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      flex: 0 0 34px;
+      border-radius: 11px;
+      background: var(--blue-soft);
+      color: var(--blue);
+      font-size: 14px;
+    }
+    .session-main { flex: 1; min-width: 0; }
+    .session-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .session-name b { overflow: hidden; font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+    .session-meta { margin-top: 3px; overflow: hidden; color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+    .session-badge { padding: 2px 6px; border: 1px solid var(--line); border-radius: 999px; color: var(--soft); font-size: 8px; }
+    .session-revoke { border: 0; background: transparent; color: var(--red); font-size: 9px; cursor: pointer; }
+
+    .form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field > span { color: var(--muted); font-size: 9px; }
+    input, select {
+      width: 100%;
+      min-width: 0;
+      height: 38px;
+      padding: 0 11px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      outline: none;
+      background: var(--surface-soft);
+      color: var(--text);
+    }
+    input:focus, select:focus { border-color: color-mix(in srgb, var(--blue) 50%, var(--line)); box-shadow: 0 0 0 3px var(--blue-soft); }
+    .segmented { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-soft); }
+    .segmented button {
+      flex: 1;
+      padding: 7px 5px;
+      border: 0;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 9px;
+      cursor: pointer;
+    }
+    .segmented button.active { background: var(--blue); color: #fff; }
+    .permission-fixed {
+      display: flex;
+      align-items: center;
+      height: 38px;
+      padding: 0 11px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface-soft);
+      color: var(--muted);
+      font-size: 9px;
+    }
+
+    .primary, .ghost {
+      min-height: 38px;
+      padding: 0 14px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .primary {
+      border: 1px solid rgba(10, 132, 255, 0.74);
+      background: linear-gradient(180deg, #329cff, #0a7df0);
+      color: #fff;
+      box-shadow: 0 9px 24px rgba(10, 132, 255, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.26);
+    }
+    .ghost { border: 1px solid var(--line); background: var(--surface-soft); color: var(--muted); }
+    .primary:hover { filter: brightness(1.06); }
+    .ghost:hover { color: var(--text); border-color: var(--line-strong); }
+    .primary:disabled { opacity: 0.45; cursor: default; }
+
+    .action-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 11px; }
+    .status { color: var(--muted); font-size: 9px; }
+    .status.bad { color: var(--red); }
+
+    .invite-result, .invite-code {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--surface-soft);
+    }
+    .invite-result { margin-top: 10px; }
+    .invite-result code, .invite-code code { flex: 1; font-size: 12px; letter-spacing: 0.08em; }
+    .invite-list { display: flex; flex-direction: column; gap: 7px; margin-top: 10px; }
+    .invite-row { display: flex; align-items: center; gap: 8px; }
+    .invite-row .meta { flex: 1; color: var(--muted); font-size: 8px; }
+    .copy-btn { border: 0; background: transparent; color: var(--blue); font-size: 9px; cursor: pointer; }
+
+    .activity-list { display: flex; flex-direction: column; gap: 9px; max-height: 320px; overflow: auto; }
+    .activity-row { display: flex; gap: 9px; align-items: flex-start; }
+    .activity-row .avatar { width: 28px; height: 28px; flex-basis: 28px; font-size: 9px; }
+    .activity-main { flex: 1; min-width: 0; }
+    .activity-text { font-size: 10px; line-height: 1.5; }
+    .activity-time { margin-top: 2px; color: var(--soft); font-size: 8px; }
+
+    .login-shell { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
+    .login-card { width: min(460px, 100%); padding: 26px; }
+    .login-card h1 { font-size: 26px; letter-spacing: -0.04em; }
+    .login-card .sub { margin-top: 7px; line-height: 1.6; }
+    .login-form { display: flex; flex-direction: column; gap: 10px; margin-top: 22px; }
+    .login-form .action-line { margin-top: 2px; }
+    .join-block { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+    .join-block summary { color: var(--muted); font-size: 10px; cursor: pointer; }
+    .join-form { display: flex; flex-direction: column; gap: 9px; margin-top: 11px; }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      z-index: 20;
+      max-width: min(460px, calc(100% - 40px));
+      padding: 10px 15px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+      color: var(--text);
+      font-size: 10px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(-50%) translateY(8px);
+      transition: 180ms ease;
+      backdrop-filter: var(--glass);
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .password-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background: rgba(0, 0, 0, 0.48);
+      backdrop-filter: blur(10px);
+    }
+    .password-dialog { width: min(480px, 100%); padding: 22px; }
+    .password-reveal {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 14px;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 15px;
+      background: var(--surface-soft);
+    }
+    .password-reveal code {
+      flex: 1;
+      min-width: 0;
+      color: var(--text);
+      font-size: 17px;
+      letter-spacing: 0.08em;
+      word-break: break-all;
+    }
+
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: minmax(0, 1fr); }
+      .hero { grid-column: auto; }
+      .form-grid { grid-template-columns: minmax(0, 1fr); }
+      .topbar { align-items: flex-start; flex-direction: column; }
+      .top-actions { width: 100%; justify-content: flex-start; }
+      .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <div id="login-view" class="login-shell hidden">
+    <div class="login-card glass">
+      <div class="brand">
+        <span class="brand-mark">云</span>
+        <div>
+          <p class="kicker">WORKSPACE CLOUD</p>
+          <h1>云端协同</h1>
+          <p class="sub" id="login-subtitle">登录后管理团队成员、邀请码和在线状态。</p>
+        </div>
+      </div>
+
+      <div class="login-form">
+        <label class="field"><span>用户名</span><input id="login-user" value="owner" autocomplete="username"></label>
+        <label class="field"><span>密码</span><input id="login-pass" type="password" autocomplete="current-password"></label>
+        <div class="action-line">
+          <span id="login-status" class="status"></span>
+          <button id="login-btn" class="primary" type="button">登录</button>
+        </div>
+      </div>
+
+      <details class="join-block" id="join-block">
+        <summary>使用邀请码加入</summary>
+        <div class="join-form">
+          <label class="field"><span>邀请码</span><input id="join-code" placeholder="WB-XXXX-XXXX"></label>
+          <div class="form-grid" style="grid-template-columns:1fr 1fr">
+            <label class="field"><span>用户名</span><input id="join-user" placeholder="拼音或英文"></label>
+            <label class="field"><span>显示名称</span><input id="join-name" placeholder="你的名字"></label>
+          </div>
+          <label class="field"><span>设置密码</span><input id="join-pass" type="password"></label>
+          <div class="action-line">
+            <span id="join-status" class="status"></span>
+            <button id="join-btn" class="ghost" type="button">加入团队</button>
+          </div>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <div id="app-view" class="shell hidden">
+    <header class="topbar glass">
+      <div class="brand">
+        <span class="brand-mark">云</span>
+        <div>
+          <p class="kicker">WORKSPACE CLOUD</p>
+          <h1>云端协同</h1>
+          <p class="sub" id="team-subtitle">正在读取团队…</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span class="live-pill" id="live-pill"><i></i><span id="live-text">实时连接</span></span>
+        <a class="ghost-link" id="main-link" target="_blank" rel="noopener">执行工作台 ↗</a>
+        <button class="icon-btn" id="theme-btn" type="button" title="切换主题">☾</button>
+        <button class="icon-btn" id="logout-btn" type="button" title="退出登录">⎋</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="hero glass">
+        <div class="hero-head">
+          <div>
+            <p class="kicker">TEAM WORKSPACE</p>
+            <h2 id="team-name">独立工作台</h2>
+            <p class="sub" id="team-note">同一工作台 · 实时在线 · 成员协同</p>
+          </div>
+          <button class="ghost" id="refresh-btn" type="button">刷新</button>
+        </div>
+
+        <div class="stats">
+          <div class="stat"><b id="online-count">0</b><span>在线成员</span></div>
+          <div class="stat"><b id="member-count">0</b><span>团队人数</span></div>
+          <div class="stat"><b id="invite-count">0</b><span>可用邀请码</span></div>
+        </div>
+
+        <div class="url-box">
+          <span>控制台地址</span>
+          <code id="admin-url">-</code>
+          <button class="copy-btn" id="copy-url" type="button">复制</button>
+        </div>
+      </section>
+
+      <section class="panel glass" id="sessions-panel" style="grid-column:1 / -1">
+        <div class="section-head">
+          <div>
+            <p class="kicker">DEVICES</p>
+            <h3>登录设备</h3>
+          </div>
+          <span>可撤销不再使用的客户端</span>
+        </div>
+        <div class="session-list" id="session-list"></div>
+      </section>
+
+      <section class="panel glass">
+        <div class="section-head">
+          <div>
+            <p class="kicker">PEOPLE</p>
+            <h3>团队成员</h3>
+          </div>
+          <span id="member-hint"></span>
+        </div>
+        <div class="member-list" id="member-list"></div>
+      </section>
+
+      <section class="panel glass" id="invite-panel">
+        <div class="section-head">
+          <div>
+            <p class="kicker">INVITE</p>
+            <h3>邀请成员</h3>
+          </div>
+          <span>新成员默认只读，加入后在这里提升权限</span>
+        </div>
+        <div class="form-grid">
+          <label class="field">
+            <span>新成员权限</span>
+            <div class="permission-fixed">只读 · 加入后由云端提升</div>
+          </label>
+          <label class="field"><span>有效期（小时）</span><input id="invite-hours" type="number" min="1" max="168" value="72"></label>
+          <label class="field"><span>可用次数</span><input id="invite-uses" type="number" min="1" max="20" value="1"></label>
+        </div>
+        <div class="action-line">
+          <span id="invite-status" class="status"></span>
+          <button id="invite-btn" class="primary" type="button">生成邀请码</button>
+        </div>
+        <div id="invite-result"></div>
+        <div class="invite-list" id="invite-list"></div>
+      </section>
+
+      <section class="panel glass" id="add-member-panel">
+        <div class="section-head">
+          <div>
+            <p class="kicker">DIRECT ADD</p>
+            <h3>直接创建成员</h3>
+          </div>
+          <span>适合先把固定团队建好</span>
+        </div>
+        <div class="form-grid">
+          <label class="field"><span>用户名</span><input id="add-user" placeholder="例如 editor1"></label>
+          <label class="field"><span>显示名称</span><input id="add-name" placeholder="例如 剪辑师"></label>
+          <label class="field"><span>初始密码</span><input id="add-pass" type="password"></label>
+        </div>
+        <div class="form-grid" style="margin-top:9px">
+          <label class="field" style="grid-column:1 / -1">
+            <span>角色</span>
+            <div class="segmented" id="add-role-group">
+              <button type="button" data-value="editor" class="active">编辑</button>
+              <button type="button" data-value="viewer">只读</button>
+              <button type="button" data-value="admin">管理员</button>
+            </div>
+          </label>
+        </div>
+        <div class="action-line">
+          <span id="add-status" class="status"></span>
+          <button id="add-btn" class="primary" type="button">创建成员</button>
+        </div>
+      </section>
+
+      <section class="panel glass">
+        <div class="section-head">
+          <div>
+            <p class="kicker">ACTIVITY</p>
+            <h3>团队动态</h3>
+          </div>
+          <span>最近 40 条</span>
+        </div>
+        <div class="activity-list" id="activity-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="reset-modal" class="password-modal hidden">
+    <div class="password-dialog glass">
+      <div class="section-head">
+        <div>
+          <p class="kicker">RESET PASSWORD</p>
+          <h3 id="reset-modal-title">重置成员密码</h3>
+        </div>
+        <button class="icon-btn" id="reset-modal-close" type="button" title="关闭">×</button>
+      </div>
+      <p class="sub" id="reset-modal-meta"></p>
+      <label class="field" style="margin-top:14px">
+        <span>新密码（至少 8 位）</span>
+        <input id="reset-modal-input" type="password" autocomplete="new-password">
+      </label>
+      <div class="action-line">
+        <span id="reset-modal-status" class="status"></span>
+        <button class="primary" id="reset-modal-submit" type="button">确认重置</button>
+      </div>
+      <p class="sub" style="margin-top:12px">重置成功后，可在成员列表点击「查看密码」。</p>
+    </div>
+  </div>
+
+  <div id="password-modal" class="password-modal hidden">
+    <div class="password-dialog glass">
+      <div class="section-head">
+        <div>
+          <p class="kicker">PASSWORD ACCESS</p>
+          <h3 id="password-modal-title">成员密码</h3>
+        </div>
+        <button class="icon-btn" id="password-modal-close" type="button" title="关闭">×</button>
+      </div>
+      <p class="sub" id="password-modal-meta"></p>
+      <div class="password-reveal">
+        <code id="password-modal-value"></code>
+        <button class="primary" id="password-modal-copy" type="button">复制</button>
+      </div>
+      <p class="sub" style="margin-top:12px">仅在可信局域网或 HTTPS 下使用。关闭后不再显示，本次查看已记录到团队动态。</p>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const state = {
+      token: "",
+      summary: null,
+      eventSource: null,
+      heartbeat: null,
+      summaryTimer: null,
+      passwordTimer: 0,
+      resetTargetId: "",
+      resetTargetName: "",
+      sessions: [],
+      inviteRole: "viewer",
+      addRole: "editor",
+    };
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+
+    function initials(name) {
+      const text = String(name || "").trim();
+      if (!text) return "我";
+      return /[\u4e00-\u9fff]/.test(text) ? text.slice(0, 2) : text.slice(0, 2).toUpperCase();
+    }
+
+    function roleLabel(role) {
+      return { owner: "所有者", admin: "管理员", editor: "编辑", viewer: "只读" }[role] || "成员";
+    }
+
+    function toast(message) {
+      const el = $("toast");
+      el.textContent = message;
+      el.classList.add("show");
+      clearTimeout(el._timer);
+      el._timer = setTimeout(() => el.classList.remove("show"), 2600);
+    }
+
+    function setToken(value) {
+      state.token = value || "";
+      if (state.token) localStorage.setItem("cloud-admin-token", state.token);
+      else localStorage.removeItem("cloud-admin-token");
+    }
+
+    async function api(path, options = {}) {
+      const headers = { ...(options.headers || {}) };
+      if (options.body) headers["Content-Type"] = "application/json";
+      headers["X-Device-Name"] = encodeURIComponent("云端控制台");
+      headers["X-Client-Type"] = "web";
+      if (state.token) headers["X-Session-Token"] = state.token;
+      const response = await fetch(path, {
+        credentials: "same-origin",
+        cache: "no-store",
+        ...options,
+        headers,
+      });
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        throw new Error(`${response.status} ${response.statusText}`);
+      }
+      if (!response.ok && !data) throw new Error(`${response.status}`);
+      return data;
+    }
+
+    function showLogin(message = "", hint = {}) {
+      stopLive();
+      clearInterval(state.summaryTimer);
+      state.summaryTimer = null;
+      $("app-view").classList.add("hidden");
+      $("login-view").classList.remove("hidden");
+      $("login-subtitle").textContent =
+        hint.display_name
+          ? `${hint.display_name} · @${hint.username || "owner"}`
+          : "登录后管理团队成员、邀请码和在线状态。";
+      $("login-status").textContent = message;
+      $("login-status").classList.toggle("bad", Boolean(message));
+      $("login-user").value = hint.username || "owner";
+    }
+
+    function showApp() {
+      $("login-view").classList.add("hidden");
+      $("app-view").classList.remove("hidden");
+      startHeartbeat();
+      startLive();
+      void loadSessions();
+      clearInterval(state.summaryTimer);
+      state.summaryTimer = setInterval(() => {
+        void loadSummary({ quiet: true });
+      }, 15000);
+    }
+
+    function setSegmented(groupId, value) {
+      document.querySelectorAll(`#${groupId} button`).forEach((button) => {
+        button.classList.toggle("active", button.dataset.value === value);
+      });
+    }
+
+    function roleButtons(user) {
+      if (!state.summary?.can_manage) return "";
+      if (user.role === "owner" || user.user_id === state.summary.me?.id) return "";
+      const roles =
+        state.summary.me?.role === "owner"
+          ? ["admin", "editor", "viewer"]
+          : ["editor", "viewer"];
+      return `<span class="role-switch">${roles
+        .map(
+          (role) =>
+            `<button type="button" data-member-role="${escapeHtml(user.user_id)}" data-role="${role}" class="${
+              user.role === role ? "active" : ""
+            }">${roleLabel(role)}</button>`
+        )
+        .join("")}</span>`;
+    }
+
+    function renderMembers() {
+      const members = state.summary?.members || [];
+      $("member-hint").textContent = `${members.filter((item) => item.online).length} 人在线`;
+      $("member-list").innerHTML = members.length
+        ? members
+            .map((user) => {
+              const meta = user.online
+                ? `${user.activity || "在线"}${user.project_id ? ` · ${user.project_id}` : ""}`
+                : user.last_seen_at
+                  ? `最近在线 ${user.last_seen_at.replace("T", " ").slice(0, 19)}`
+                  : "尚未登录";
+              const passwordMeta =
+                user.role === "owner"
+                  ? "所有者密码不展示"
+                  : user.user_id === state.summary.me?.id
+                    ? `当前账号 · ${user.has_password ? "密码已设置" : "未设置密码"}`
+                    : user.password_viewable
+                      ? "密码可查看"
+                      : user.has_password
+                        ? "密码需重置后查看"
+                        : "未设置密码";
+              const canReveal =
+                state.summary?.can_manage &&
+                user.role !== "owner" &&
+                user.user_id !== state.summary.me?.id &&
+                user.password_viewable &&
+                !(state.summary.me?.role === "admin" && user.role === "admin");
+              return `<div class="member-row">
+                <div class="avatar ${user.online ? "online" : ""}" style="background:${escapeHtml(
+                  user.avatar_color || "#72867a"
+                )}">${escapeHtml(initials(user.display_name))}<span class="online-dot"></span></div>
+                <div class="member-main">
+                  <div class="member-name"><b>${escapeHtml(user.display_name)}</b><span class="role-badge">${escapeHtml(
+                    user.role_label
+                  )}</span></div>
+                  <div class="member-meta">@${escapeHtml(user.username)} · ${escapeHtml(meta)} · ${passwordMeta}</div>
+                </div>
+                <div class="member-actions">
+                  ${roleButtons(user)}
+                  ${
+                    canReveal
+                      ? `<button class="reveal-btn" type="button" data-reveal-password="${escapeHtml(
+                          user.user_id
+                        )}" data-reveal-name="${escapeHtml(user.display_name)}">查看密码</button>`
+                      : ""
+                  }
+                  ${
+                    state.summary?.can_manage &&
+                    user.role !== "owner" &&
+                    user.user_id !== state.summary.me?.id
+                      ? `<button class="reset-btn" type="button" data-reset-password="${escapeHtml(
+                          user.user_id
+                        )}" data-reset-name="${escapeHtml(user.display_name)}">重置密码</button>`
+                      : ""
+                  }
+                  ${
+                    state.summary?.can_manage &&
+                    user.role !== "owner" &&
+                    user.user_id !== state.summary.me?.id
+                      ? `<button class="remove-btn" type="button" data-remove-user="${escapeHtml(
+                          user.user_id
+                        )}">移除</button>`
+                      : ""
+                  }
+                </div>
+              </div>`;
+            })
+            .join("")
+        : `<div class="sub">还没有成员。</div>`;
+    }
+
+    function joinUrl(code) {
+      const cloud = state.summary?.cloud || {};
+      const isLocal = ["127.0.0.1", "localhost", "::1"].includes(location.hostname);
+      const base =
+        (!isLocal && cloud.main_url) ||
+        cloud.main_lan_url ||
+        cloud.main_url ||
+        `http://${location.hostname || "127.0.0.1"}:8898/`;
+      return `${base.replace(/\/+$/, "")}/join?code=${encodeURIComponent(code)}`;
+    }
+
+    function renderInvites() {
+      const invites = state.summary?.invites || [];
+      const canManage = Boolean(state.summary?.can_manage);
+      $("invite-panel").classList.toggle("hidden", !canManage);
+      $("add-member-panel").classList.toggle("hidden", !canManage);
+      $("invite-count").textContent = String(invites.length);
+      $("invite-list").innerHTML = invites.length
+        ? invites
+            .map(
+              (invite) => `<div class="invite-row">
+                <span class="invite-code" style="flex:1"><code>${escapeHtml(invite.code)}</code></span>
+                <span class="meta">${escapeHtml(invite.role_label)} · 剩余 ${invite.remaining_uses} 次 · ${escapeHtml(
+                  invite.expires_at.replace("T", " ").slice(0, 16)
+                )}</span>
+                <button class="copy-btn" type="button" data-copy="${escapeHtml(joinUrl(invite.code))}">复制链接</button>
+              </div>`
+            )
+            .join("")
+        : canManage
+          ? `<div class="sub">还没有可用邀请码。</div>`
+          : "";
+    }
+
+    function renderActivity() {
+      const items = state.summary?.activity || [];
+      $("activity-list").innerHTML = items.length
+        ? items
+            .map(
+              (item) => `<div class="activity-row">
+                <div class="avatar" style="background:${escapeHtml(item.avatar_color || "#72867a")}">${escapeHtml(
+                  item.initials || initials(item.user_name)
+                )}</div>
+                <div class="activity-main">
+                  <div class="activity-text"><b>${escapeHtml(item.user_name)}</b> ${escapeHtml(item.text)}</div>
+                  <div class="activity-time">${escapeHtml(item.at.replace("T", " ").slice(0, 19))}</div>
+                </div>
+              </div>`
+            )
+            .join("")
+        : `<div class="sub">暂无团队动态。</div>`;
+    }
+
+    function renderSessions() {
+      const items = state.sessions || [];
+      $("session-list").innerHTML = items.length
+        ? items
+            .map((session) => {
+              const clientLabel =
+                { desktop: "桌面客户端", web: "网页端", mobile: "移动端" }[
+                  session.client_type
+                ] || session.client_type || "客户端";
+              const lastSeen = session.last_seen_at
+                ? session.last_seen_at.replace("T", " ").slice(0, 19)
+                : "未知";
+              return `<div class="session-row">
+                <div class="session-icon">${session.client_type === "desktop" ? "▣" : "◐"}</div>
+                <div class="session-main">
+                  <div class="session-name"><b>${escapeHtml(session.device_name || "网页端")}</b>${
+                    session.current ? '<span class="session-badge">当前设备</span>' : ""
+                  }</div>
+                  <div class="session-meta">${escapeHtml(clientLabel)} · ${escapeHtml(
+                    session.ip || "未知地址"
+                  )} · 最近 ${escapeHtml(lastSeen)}</div>
+                </div>
+                <button class="session-revoke" type="button" data-revoke-session="${escapeHtml(
+                  session.id
+                )}" data-session-current="${session.current ? "1" : "0"}">${
+                  session.current ? "退出" : "撤销"
+                }</button>
+              </div>`;
+            })
+            .join("")
+        : `<div class="sub">暂无设备会话。</div>`;
+    }
+
+    async function loadSessions() {
+      if (!state.token) return false;
+      try {
+        const data = await api("/api/account/sessions");
+        if (!data.ok) return false;
+        state.sessions = data.items || [];
+        renderSessions();
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    async function revokeSession(sessionId, current) {
+      const message = current
+        ? "退出当前设备？退出后需要重新登录。"
+        : "撤销这个设备？对方会立即掉线。";
+      if (!confirm(message)) return;
+      try {
+        const data = await api("/api/account/sessions/revoke", {
+          method: "POST",
+          body: JSON.stringify({ session_id: sessionId }),
+        });
+        if (!data.ok) throw new Error(data.error || "撤销失败");
+        if (current) {
+          setToken("");
+          state.summary = null;
+          state.sessions = [];
+          stopLive();
+          clearInterval(state.heartbeat);
+          showLogin("当前设备已退出");
+        } else {
+          await loadSessions();
+          toast("设备已撤销");
+        }
+      } catch (error) {
+        toast(error.message);
+      }
+    }
+
+    function renderSummary() {
+      const data = state.summary;
+      if (!data) return;
+      $("team-name").textContent = data.team_name || "独立工作台";
+      $("team-subtitle").textContent = `${data.online_count || 0} 人在线 · ${data.member_count || 0} 位成员`;
+      $("online-count").textContent = String(data.online_count || 0);
+      $("member-count").textContent = String(data.member_count || 0);
+      $("admin-url").textContent = data.cloud?.admin_url || location.origin;
+      $("main-link").href = data.cloud?.main_url || `http://${location.hostname}:8898/`;
+      const isOwner = data.me?.role === "owner";
+      document
+        .querySelectorAll("#invite-role-group button[data-value='admin'], #add-role-group button[data-value='admin']")
+        .forEach((button) => button.classList.toggle("hidden", !isOwner));
+      renderMembers();
+      renderInvites();
+      renderActivity();
+    }
+
+    async function loadSummary({ quiet = false } = {}) {
+      if (!state.token) return false;
+      try {
+        const data = await api("/api/team/summary");
+        if (!data.ok) {
+          if (data.requires_login) {
+            setToken("");
+            showLogin("登录已失效，请重新登录");
+            return false;
+          }
+          throw new Error(data.error || "读取团队失败");
+        }
+        state.summary = data;
+        renderSummary();
+        if (!quiet) setLiveState(true);
+        return true;
+      } catch (error) {
+        if (!quiet) {
+          setLiveState(false);
+          toast(error.message);
+        }
+        return false;
+      }
+    }
+
+    function setLiveState(online) {
+      $("live-pill").classList.toggle("offline", !online);
+      $("live-text").textContent = online ? "实时连接" : "连接中断";
+    }
+
+    function startLive() {
+      stopLive();
+      if (!state.token) return;
+      const source = new EventSource(
+        `/api/team/events?token=${encodeURIComponent(state.token)}`
+      );
+      state.eventSource = source;
+      source.addEventListener("hello", (event) => {
+        try {
+          state.summary = JSON.parse(event.data);
+          renderSummary();
+          setLiveState(true);
+        } catch {}
+      });
+      ["presence", "team", "activity"].forEach((type) => {
+        source.addEventListener(type, () => loadSummary({ quiet: true }));
+      });
+      source.onerror = () => setLiveState(false);
+    }
+
+    function stopLive() {
+      if (state.eventSource) {
+        state.eventSource.close();
+        state.eventSource = null;
+      }
+    }
+
+    function startHeartbeat() {
+      clearInterval(state.heartbeat);
+      const send = () =>
+        api("/api/team/presence", {
+          method: "POST",
+          body: JSON.stringify({ project_id: "", activity: "云端协同控制台" }),
+        }).catch(() => {});
+      send();
+      state.heartbeat = setInterval(send, 20000);
+    }
+
+    async function login() {
+      const username = $("login-user").value.trim();
+      const password = $("login-pass").value;
+      if (!username || !password) {
+        $("login-status").textContent = "请输入用户名和密码";
+        return;
+      }
+      $("login-btn").disabled = true;
+      $("login-status").textContent = "正在登录…";
+      try {
+        const data = await api("/api/account/login", {
+          method: "POST",
+          body: JSON.stringify({ username, password }),
+        });
+        if (!data.ok) throw new Error(data.error || "登录失败");
+        setToken(data.session.token);
+        showApp();
+        await loadSummary();
+        toast("已登录");
+      } catch (error) {
+        $("login-status").textContent = error.message;
+      } finally {
+        $("login-btn").disabled = false;
+      }
+    }
+
+    async function joinTeam() {
+      const payload = {
+        code: $("join-code").value.trim(),
+        username: $("join-user").value.trim(),
+        display_name: $("join-name").value.trim(),
+        password: $("join-pass").value,
+      };
+      if (!payload.code || !payload.username || !payload.password) {
+        $("join-status").textContent = "请填写邀请码、用户名和密码";
+        return;
+      }
+      $("join-btn").disabled = true;
+      $("join-status").textContent = "正在加入…";
+      try {
+        const data = await api("/api/team/join", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        if (!data.ok) throw new Error(data.error || "加入失败");
+        setToken(data.session.token);
+        showApp();
+        await loadSummary();
+        toast("已加入团队");
+      } catch (error) {
+        $("join-status").textContent = error.message;
+      } finally {
+        $("join-btn").disabled = false;
+      }
+    }
+
+    async function logout() {
+      try {
+        await api("/api/account/logout", {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+      } catch {}
+      setToken("");
+      state.summary = null;
+      stopLive();
+      clearInterval(state.heartbeat);
+      showLogin("已退出登录");
+    }
+
+    async function createInvite() {
+      $("invite-btn").disabled = true;
+      $("invite-status").textContent = "正在生成…";
+      try {
+        const data = await api("/api/team/invite", {
+          method: "POST",
+          body: JSON.stringify({
+            role: state.inviteRole,
+            expires_hours: Number($("invite-hours").value) || 72,
+            max_uses: Number($("invite-uses").value) || 1,
+          }),
+        });
+        if (!data.ok) throw new Error(data.error || "生成失败");
+        const invite = data.invite;
+        $("invite-result").innerHTML = `<div class="invite-result">
+          <div style="flex:1"><div class="sub">新邀请码 · ${escapeHtml(invite.role_label)}</div><code>${escapeHtml(
+            invite.code
+          )}</code></div>
+          <button class="primary" type="button" data-copy="${escapeHtml(joinUrl(invite.code))}">复制加入链接</button>
+        </div>`;
+        $("invite-status").textContent = "已生成";
+        await loadSummary({ quiet: true });
+      } catch (error) {
+        $("invite-status").textContent = error.message;
+        $("invite-status").classList.add("bad");
+      } finally {
+        $("invite-btn").disabled = false;
+      }
+    }
+
+    async function addMember() {
+      const payload = {
+        username: $("add-user").value.trim(),
+        display_name: $("add-name").value.trim(),
+        password: $("add-pass").value,
+        role: state.addRole,
+      };
+      if (!payload.username || !payload.password) {
+        $("add-status").textContent = "请填写用户名和初始密码";
+        return;
+      }
+      $("add-btn").disabled = true;
+      $("add-status").textContent = "正在创建…";
+      try {
+        const data = await api("/api/team/members", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        if (!data.ok) throw new Error(data.error || "创建失败");
+        $("add-user").value = "";
+        $("add-name").value = "";
+        $("add-pass").value = "";
+        $("add-status").textContent = `已创建 ${data.user.display_name}`;
+        await loadSummary({ quiet: true });
+      } catch (error) {
+        $("add-status").textContent = error.message;
+        $("add-status").classList.add("bad");
+      } finally {
+        $("add-btn").disabled = false;
+      }
+    }
+
+    async function setRole(userId, role) {
+      try {
+        const data = await api("/api/team/members/role", {
+          method: "POST",
+          body: JSON.stringify({ user_id: userId, role }),
+        });
+        if (!data.ok) throw new Error(data.error || "修改失败");
+        await loadSummary({ quiet: true });
+        toast("角色已更新");
+      } catch (error) {
+        toast(error.message);
+      }
+    }
+
+    async function removeMember(userId) {
+      if (!confirm("确定移除这个成员？")) return;
+      try {
+        const data = await api("/api/team/members/remove", {
+          method: "POST",
+          body: JSON.stringify({ user_id: userId }),
+        });
+        if (!data.ok) throw new Error(data.error || "移除失败");
+        await loadSummary({ quiet: true });
+        toast("成员已移除");
+      } catch (error) {
+        toast(error.message);
+      }
+    }
+
+    function openResetModal(userId, displayName) {
+      state.resetTargetId = userId || "";
+      state.resetTargetName = displayName || "成员";
+      $("reset-modal-title").textContent = `重置 ${state.resetTargetName} 的密码`;
+      $("reset-modal-meta").textContent = "设置后立即生效，建议让成员登录后自行修改。";
+      $("reset-modal-input").value = "";
+      $("reset-modal-status").textContent = "";
+      $("reset-modal-status").classList.remove("bad");
+      $("reset-modal-submit").disabled = false;
+      $("reset-modal").classList.remove("hidden");
+      setTimeout(() => $("reset-modal-input").focus(), 50);
+    }
+
+    function closeResetModal() {
+      $("reset-modal").classList.add("hidden");
+      $("reset-modal-input").value = "";
+      $("reset-modal-status").textContent = "";
+    }
+
+    async function submitResetPassword() {
+      const password = $("reset-modal-input").value;
+      if (password.length < 8) {
+        $("reset-modal-status").textContent = "新密码至少 8 位";
+        $("reset-modal-status").classList.add("bad");
+        return;
+      }
+      $("reset-modal-submit").disabled = true;
+      $("reset-modal-status").textContent = "正在重置…";
+      try {
+        const data = await api("/api/team/members/password", {
+          method: "POST",
+          body: JSON.stringify({
+            user_id: state.resetTargetId,
+            new_password: password,
+          }),
+        });
+        if (!data.ok) throw new Error(data.error || "重置失败");
+        closeResetModal();
+        await loadSummary({ quiet: true });
+        toast("成员密码已重置，请把新密码单独发给对方");
+      } catch (error) {
+        $("reset-modal-status").textContent = error.message;
+        $("reset-modal-status").classList.add("bad");
+      } finally {
+        $("reset-modal-submit").disabled = false;
+      }
+    }
+
+    function closePasswordModal() {
+      clearTimeout(state.passwordTimer);
+      $("password-modal").classList.add("hidden");
+      $("password-modal-value").textContent = "";
+    }
+
+    async function revealPassword(userId, displayName) {
+      try {
+        const data = await api("/api/team/members/reveal-password", {
+          method: "POST",
+          body: JSON.stringify({ user_id: userId }),
+        });
+        if (!data.ok) throw new Error(data.error || "无法查看密码");
+        $("password-modal-title").textContent = `${displayName || data.user.display_name} 的登录密码`;
+        $("password-modal-meta").textContent = `@${data.user.username} · ${data.user.role_label}`;
+        $("password-modal-value").textContent = data.password;
+        $("password-modal").classList.remove("hidden");
+        clearTimeout(state.passwordTimer);
+        state.passwordTimer = setTimeout(closePasswordModal, 30000);
+      } catch (error) {
+        toast(error.message);
+      }
+    }
+
+    async function copyText(value) {
+      try {
+        await navigator.clipboard.writeText(value);
+        toast("已复制");
+      } catch {
+        toast(value);
+      }
+    }
+
+    function switchTheme() {
+      const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      $("theme-btn").textContent = next === "dark" ? "☾" : "☀";
+      localStorage.setItem("cloud-admin-theme", next);
+    }
+
+    document.addEventListener("click", (event) => {
+      const roleButton = event.target.closest("[data-member-role]");
+      if (roleButton) {
+        setRole(roleButton.dataset.memberRole, roleButton.dataset.role);
+        return;
+      }
+      const removeButton = event.target.closest("[data-remove-user]");
+      if (removeButton) {
+        removeMember(removeButton.dataset.removeUser);
+        return;
+      }
+      const resetButton = event.target.closest("[data-reset-password]");
+      if (resetButton) {
+        openResetModal(
+          resetButton.dataset.resetPassword,
+          resetButton.dataset.resetName
+        );
+        return;
+      }
+      const revealButton = event.target.closest("[data-reveal-password]");
+      if (revealButton) {
+        revealPassword(
+          revealButton.dataset.revealPassword,
+          revealButton.dataset.revealName
+        );
+        return;
+      }
+      const revokeButton = event.target.closest("[data-revoke-session]");
+      if (revokeButton) {
+        revokeSession(
+          revokeButton.dataset.revokeSession,
+          revokeButton.dataset.sessionCurrent === "1"
+        );
+        return;
+      }
+      const copyButton = event.target.closest("[data-copy]");
+      if (copyButton) {
+        copyText(copyButton.dataset.copy);
+      }
+    });
+
+    document.querySelectorAll(".segmented").forEach((group) => {
+      group.addEventListener("click", (event) => {
+        const button = event.target.closest("button[data-value]");
+        if (!button) return;
+        const value = button.dataset.value;
+        if (group.id === "add-role-group") state.addRole = value;
+        setSegmented(group.id, value);
+      });
+    });
+
+    $("login-btn").addEventListener("click", login);
+    $("login-pass").addEventListener("keydown", (event) => {
+      if (event.key === "Enter") login();
+    });
+    $("join-btn").addEventListener("click", joinTeam);
+    $("logout-btn").addEventListener("click", logout);
+    $("theme-btn").addEventListener("click", switchTheme);
+    $("refresh-btn").addEventListener("click", () => {
+      void loadSummary();
+      void loadSessions();
+    });
+    $("invite-btn").addEventListener("click", createInvite);
+    $("add-btn").addEventListener("click", addMember);
+    $("copy-url").addEventListener("click", () => copyText($("admin-url").textContent));
+    $("password-modal-close").addEventListener("click", closePasswordModal);
+    $("password-modal-copy").addEventListener("click", () =>
+      copyText($("password-modal-value").textContent)
+    );
+    $("reset-modal-close").addEventListener("click", closeResetModal);
+    $("reset-modal-submit").addEventListener("click", submitResetPassword);
+    $("reset-modal-input").addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        submitResetPassword();
+      }
+    });
+    $("reset-modal").addEventListener("click", (event) => {
+      if (event.target === $("reset-modal")) closeResetModal();
+    });
+    $("password-modal").addEventListener("click", (event) => {
+      if (event.target === $("password-modal")) closePasswordModal();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        closePasswordModal();
+        closeResetModal();
+      }
+    });
+
+    (async function boot() {
+      const savedTheme = localStorage.getItem("cloud-admin-theme");
+      if (savedTheme === "light" || savedTheme === "dark") {
+        document.documentElement.dataset.theme = savedTheme;
+        $("theme-btn").textContent = savedTheme === "dark" ? "☾" : "☀";
+      }
+      const joinCode = new URLSearchParams(location.search).get("join");
+      if (joinCode) {
+        $("join-block").open = true;
+        $("join-code").value = joinCode;
+      }
+      state.token = localStorage.getItem("cloud-admin-token") || "";
+      try {
+        const data = await api("/api/account/bootstrap", {
+          method: "POST",
+          body: JSON.stringify({ token: state.token }),
+        });
+        if (data.ok && data.session?.token) {
+          setToken(data.session.token);
+          showApp();
+          await loadSummary();
+          return;
+        }
+        setToken("");
+        showLogin(
+          data.requires_setup
+            ? data.error
+            : data.requires_login
+              ? "请登录后继续"
+              : data.error || "账号服务不可用",
+          data.owner_hint || {}
+        );
+      } catch (error) {
+        showLogin(`连接失败：${error.message}`);
+      }
+    })();
+  </script>
+</body>
+</html>

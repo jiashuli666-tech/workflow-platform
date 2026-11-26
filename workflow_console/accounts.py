@@ -1,0 +1,1281 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Local account and session management for the workflow console."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import queue
+import re
+import secrets
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import config
+
+
+ACCOUNTS_FILE = config.BASE / "data" / "accounts.json"
+SESSIONS_FILE = config.BASE / "data" / "sessions.json"
+SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
+PRESENCE_TTL_SECONDS = 45
+PBKDF2_ITERATIONS = 260_000
+ACTIVITY_LIMIT = 120
+_LOCK = threading.RLock()
+_SESSIONS: dict[str, dict] = {}
+_PRESENCE: dict[str, dict] = {}
+_ACTIVITY: list[dict] = []
+_SUBSCRIBERS: set[queue.Queue] = set()
+
+ROLE_LABELS = {
+    "owner": "所有者",
+    "admin": "管理员",
+    "editor": "编辑",
+    "viewer": "只读",
+}
+
+
+def _now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _load_store() -> dict:
+    if not ACCOUNTS_FILE.is_file():
+        return {"version": 1, "owner_id": "", "users": [], "invites": []}
+    try:
+        store = json.loads(ACCOUNTS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {"version": 1, "owner_id": "", "users": [], "invites": []}
+    store.setdefault("version", 1)
+    store.setdefault("owner_id", "")
+    store.setdefault("users", [])
+    store.setdefault("invites", [])
+    return store
+
+
+def _save_store(store: dict) -> None:
+    ACCOUNTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    if ACCOUNTS_FILE.is_file():
+        backup = ACCOUNTS_FILE.with_suffix(".json.bak")
+        try:
+            backup.write_bytes(ACCOUNTS_FILE.read_bytes())
+        except OSError:
+            pass
+    payload = json.dumps(store, ensure_ascii=False, indent=2)
+    last_error = None
+    for attempt in range(6):
+        temp = ACCOUNTS_FILE.with_name(
+            f".{ACCOUNTS_FILE.name}.{os.getpid()}.{threading.get_ident()}."
+            f"{uuid.uuid4().hex[:8]}.tmp"
+        )
+        try:
+            temp.write_text(payload, encoding="utf-8")
+            os.replace(temp, ACCOUNTS_FILE)
+            return
+        except OSError as exc:
+            last_error = exc
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            time.sleep(0.05 * (attempt + 1))
+    if last_error:
+        raise last_error
+
+
+def _load_sessions_from_disk() -> dict[str, dict]:
+    if not SESSIONS_FILE.is_file():
+        return {}
+    try:
+        payload = json.loads(SESSIONS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    sessions = payload.get("sessions") if isinstance(payload, dict) else {}
+    if not isinstance(sessions, dict):
+        return {}
+    now = time.time()
+    return {
+        str(token): session
+        for token, session in sessions.items()
+        if isinstance(session, dict)
+        and float(session.get("expires_ts") or 0) > now
+    }
+
+
+def _save_sessions() -> None:
+    SESSIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(
+        {"version": 1, "sessions": _SESSIONS},
+        ensure_ascii=False,
+        indent=2,
+    )
+    temp = SESSIONS_FILE.with_name(
+        f".{SESSIONS_FILE.name}.{os.getpid()}.{threading.get_ident()}."
+        f"{uuid.uuid4().hex[:8]}.tmp"
+    )
+    try:
+        temp.write_text(payload, encoding="utf-8")
+        os.replace(temp, SESSIONS_FILE)
+    finally:
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _prune_sessions() -> None:
+    now = time.time()
+    expired = [
+        token
+        for token, session in _SESSIONS.items()
+        if float(session.get("expires_ts") or 0) <= now
+    ]
+    for token in expired:
+        _SESSIONS.pop(token, None)
+    if expired:
+        _save_sessions()
+
+
+def _is_online(user_id: str) -> bool:
+    presence = _PRESENCE.get(user_id)
+    return bool(
+        presence
+        and time.time() - float(presence.get("last_seen_ts") or 0)
+        <= PRESENCE_TTL_SECONDS
+    )
+
+
+def _presence_item(user: dict) -> dict:
+    presence = _PRESENCE.get(str(user.get("id") or ""), {})
+    online = _is_online(str(user.get("id") or ""))
+    return {
+        "user_id": user.get("id", ""),
+        "username": user.get("username", ""),
+        "display_name": user.get("display_name") or user.get("username") or "成员",
+        "initials": _initials(user.get("display_name") or user.get("username") or "成员"),
+        "avatar_color": user.get("avatar_color", "#72867a"),
+        "role": user.get("role", "member"),
+        "role_label": ROLE_LABELS.get(
+            str(user.get("role") or ""),
+            user.get("role_label", "成员"),
+        ),
+        "has_password": bool(user.get("password_hash")),
+        "password_viewable": bool(user.get("password_sealed")),
+        "online": online,
+        "last_seen_at": presence.get("last_seen_at", ""),
+        "project_id": presence.get("project_id", "") if online else "",
+        "activity": presence.get("activity", "") if online else "",
+    }
+
+
+def _publish(event_type: str, payload: dict) -> None:
+    message = {"type": event_type, "data": payload, "at": _now()}
+    for subscriber in list(_SUBSCRIBERS):
+        try:
+            subscriber.put_nowait(message)
+        except queue.Full:
+            pass
+
+
+def _record_activity(
+    actor: dict,
+    action: str,
+    text: str,
+    project_id: str = "",
+) -> dict:
+    item = {
+        "id": "act_" + uuid.uuid4().hex[:12],
+        "at": _now(),
+        "action": action,
+        "text": text,
+        "project_id": project_id,
+        "user_id": actor.get("id", ""),
+        "user_name": actor.get("executor_name")
+        or actor.get("display_name")
+        or actor.get("username")
+        or "成员",
+        "initials": _initials(
+            actor.get("display_name") or actor.get("username") or "成员"
+        ),
+        "avatar_color": actor.get("avatar_color", "#72867a"),
+    }
+    _ACTIVITY.append(item)
+    if len(_ACTIVITY) > ACTIVITY_LIMIT:
+        del _ACTIVITY[:-ACTIVITY_LIMIT]
+    _publish("activity", item)
+    return item
+
+
+def subscribe_events() -> queue.Queue:
+    subscriber: queue.Queue = queue.Queue(maxsize=80)
+    with _LOCK:
+        _SUBSCRIBERS.add(subscriber)
+    return subscriber
+
+
+def unsubscribe_events(subscriber: queue.Queue) -> None:
+    with _LOCK:
+        _SUBSCRIBERS.discard(subscriber)
+
+
+def _team_snapshot(store: dict) -> dict:
+    owner = _owner(store)
+    members = [
+        _presence_item(user) for user in store.get("users") or []
+    ]
+    members.sort(key=lambda item: (not item["online"], item["display_name"]))
+    online_count = sum(1 for item in members if item["online"])
+    return {
+        "team_name": (owner or {}).get("team_name") or "独立工作台",
+        "owner_id": (owner or {}).get("id", ""),
+        "member_count": len(members),
+        "online_count": online_count,
+        "members": members,
+    }
+
+
+_SESSIONS = _load_sessions_from_disk()
+
+
+def _hash_password(password: str, salt: str, iterations: int) -> str:
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        bytes.fromhex(salt),
+        int(iterations),
+    )
+    return digest.hex()
+
+
+def _dpapi_protect(text: str) -> str:
+    if os.name != "nt" or not text:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class DataBlob(ctypes.Structure):
+            _fields_ = [
+                ("cbData", wintypes.DWORD),
+                ("pbData", ctypes.POINTER(ctypes.c_char)),
+            ]
+
+        def make_blob(data: bytes):
+            buffer = ctypes.create_string_buffer(data)
+            return (
+                DataBlob(
+                    len(data),
+                    ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char)),
+                ),
+                buffer,
+            )
+
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        crypt32.CryptProtectData.argtypes = [
+            ctypes.POINTER(DataBlob),
+            wintypes.LPCWSTR,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(DataBlob),
+        ]
+        crypt32.CryptProtectData.restype = wintypes.BOOL
+        input_blob, keep_alive = make_blob(text.encode("utf-8"))
+        output_blob = DataBlob()
+        if not crypt32.CryptProtectData(
+            ctypes.byref(input_blob),
+            "workbench-password",
+            None,
+            None,
+            None,
+            0x1,
+            ctypes.byref(output_blob),
+        ):
+            return ""
+        try:
+            encrypted = ctypes.string_at(
+                output_blob.pbData,
+                output_blob.cbData,
+            )
+        finally:
+            kernel32.LocalFree(output_blob.pbData)
+        return "dpapi:v1:" + base64.b64encode(encrypted).decode("ascii")
+    except Exception:
+        return ""
+
+
+def _dpapi_unprotect(value: str) -> str:
+    if os.name != "nt" or not value.startswith("dpapi:v1:"):
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class DataBlob(ctypes.Structure):
+            _fields_ = [
+                ("cbData", wintypes.DWORD),
+                ("pbData", ctypes.POINTER(ctypes.c_char)),
+            ]
+
+        def make_blob(data: bytes):
+            buffer = ctypes.create_string_buffer(data)
+            return (
+                DataBlob(
+                    len(data),
+                    ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char)),
+                ),
+                buffer,
+            )
+
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        crypt32.CryptUnprotectData.argtypes = [
+            ctypes.POINTER(DataBlob),
+            ctypes.POINTER(wintypes.LPWSTR),
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(DataBlob),
+        ]
+        crypt32.CryptUnprotectData.restype = wintypes.BOOL
+        try:
+            encrypted = base64.b64decode(value[len("dpapi:v1:") :])
+        except Exception:
+            return ""
+        input_blob, keep_alive = make_blob(encrypted)
+        output_blob = DataBlob()
+        description = wintypes.LPWSTR()
+        if not crypt32.CryptUnprotectData(
+            ctypes.byref(input_blob),
+            ctypes.byref(description),
+            None,
+            None,
+            None,
+            0x1,
+            ctypes.byref(output_blob),
+        ):
+            return ""
+        try:
+            decrypted = ctypes.string_at(
+                output_blob.pbData,
+                output_blob.cbData,
+            )
+        finally:
+            kernel32.LocalFree(output_blob.pbData)
+            if description:
+                kernel32.LocalFree(description)
+        return decrypted.decode("utf-8")
+    except Exception:
+        return ""
+
+
+def _initials(value: str) -> str:
+    text = re.sub(r"\s+", "", value or "")
+    if not text:
+        return "我"
+    if re.search(r"[\u4e00-\u9fff]", text):
+        return text[:2]
+    words = re.findall(r"[A-Za-z0-9]+", text)
+    if len(words) >= 2:
+        return (words[0][0] + words[1][0]).upper()
+    return text[:2].upper()
+
+
+def _public_user(user: dict) -> dict:
+    display_name = str(user.get("display_name") or user.get("username") or "我")
+    executor_name = str(user.get("executor_name") or display_name).strip() or display_name
+    presence = _PRESENCE.get(str(user.get("id") or ""), {})
+    online = _is_online(str(user.get("id") or ""))
+    return {
+        "id": user.get("id", ""),
+        "username": user.get("username", ""),
+        "display_name": display_name,
+        "executor_name": executor_name,
+        "initials": _initials(display_name),
+        "role": user.get("role", "member"),
+        "role_label": ROLE_LABELS.get(
+            str(user.get("role") or ""),
+            user.get("role_label", "成员"),
+        ),
+        "title": user.get("title", ""),
+        "email": user.get("email", ""),
+        "phone": user.get("phone", ""),
+        "team_name": user.get("team_name", "我的工作台"),
+        "avatar_color": user.get("avatar_color", "#72867a"),
+        "online": online,
+        "last_seen_at": presence.get("last_seen_at", ""),
+        "activity": presence.get("activity", "") if online else "",
+        "created_at": user.get("created_at", ""),
+        "updated_at": user.get("updated_at", ""),
+        "last_login_at": user.get("last_login_at", ""),
+        "has_password": bool(user.get("password_hash")),
+        "password_viewable": bool(user.get("password_sealed")),
+    }
+
+
+def _owner(store: dict) -> dict | None:
+    owner_id = store.get("owner_id")
+    for user in store.get("users") or []:
+        if user.get("id") == owner_id:
+            return user
+    return next(
+        (user for user in store.get("users") or [] if user.get("role") == "owner"),
+        None,
+    )
+
+
+def _ensure_owner(store: dict) -> dict:
+    owner = _owner(store)
+    if owner:
+        return owner
+    owner = {
+        "id": "usr_" + uuid.uuid4().hex[:12],
+        "username": "owner",
+        "display_name": "主理人",
+        "executor_name": "主理人",
+        "role": "owner",
+        "role_label": "所有者",
+        "title": "项目主理人",
+        "email": "",
+        "phone": "",
+        "team_name": "独立工作台",
+        "avatar_color": "#72867a",
+        "password_hash": "",
+        "password_salt": "",
+        "password_iterations": PBKDF2_ITERATIONS,
+        "created_at": _now(),
+        "updated_at": _now(),
+        "last_login_at": "",
+    }
+    store.setdefault("users", []).append(owner)
+    store["owner_id"] = owner["id"]
+    _save_store(store)
+    return owner
+
+
+def _find_user(store: dict, user_id: str) -> dict | None:
+    return next(
+        (user for user in store.get("users") or [] if user.get("id") == user_id),
+        None,
+    )
+
+
+def _new_session(
+    user: dict,
+    store: dict,
+    device: dict | None = None,
+    update_login: bool = True,
+) -> dict:
+    token = secrets.token_urlsafe(32)
+    device = device or {}
+    session = {
+        "id": "sess_" + uuid.uuid4().hex[:12],
+        "token": token,
+        "user_id": user["id"],
+        "created_at": _now(),
+        "expires_at": (
+            datetime.now().astimezone() + timedelta(seconds=SESSION_TTL_SECONDS)
+        ).isoformat(timespec="seconds"),
+        "expires_ts": time.time() + SESSION_TTL_SECONDS,
+        "last_seen_at": _now(),
+        "last_seen_ts": time.time(),
+        "device_name": str(device.get("device_name") or "网页端")[:80],
+        "client_type": str(device.get("client_type") or "web")[:40],
+        "user_agent": str(device.get("user_agent") or "")[:240],
+        "ip": str(device.get("ip") or "")[:80],
+    }
+    _SESSIONS[token] = session
+    _PRESENCE[str(user.get("id") or "")] = {
+        "last_seen_ts": time.time(),
+        "last_seen_at": _now(),
+        "project_id": "",
+        "activity": "已登录",
+    }
+    _prune_sessions()
+    _save_sessions()
+    if update_login:
+        user["last_login_at"] = _now()
+        user["updated_at"] = _now()
+    _save_store(store)
+    return session
+
+
+def _session_user(token: str) -> tuple[dict | None, dict | None]:
+    if not token:
+        return None, None
+    session = _SESSIONS.get(token)
+    if not session:
+        return None, None
+    if float(session.get("expires_ts") or 0) < time.time():
+        _SESSIONS.pop(token, None)
+        _save_sessions()
+        return None, None
+    store = _load_store()
+    user = _find_user(store, session.get("user_id", ""))
+    if not user:
+        return None, None
+    session["last_seen_at"] = _now()
+    session["last_seen_ts"] = time.time()
+    return user, session
+
+
+def bootstrap(
+    token: str = "",
+    allow_auto_login: bool = True,
+    device: dict | None = None,
+) -> dict:
+    with _LOCK:
+        store = _load_store()
+        _prune_sessions()
+        owner = _ensure_owner(store)
+        user, session = _session_user(token)
+        if user and session:
+            return {
+                "ok": True,
+                "user": _public_user(user),
+                "session": session,
+                "requires_login": False,
+            }
+        if not owner.get("password_hash"):
+            if not allow_auto_login:
+                return {
+                    "ok": True,
+                    "error": "所有者尚未设置登录密码，请先在本机打开工作台设置密码",
+                    "requires_login": True,
+                    "requires_setup": True,
+                    "owner_hint": {
+                        "username": owner.get("username", ""),
+                        "display_name": owner.get("display_name", ""),
+                    },
+                }
+            session = _new_session(owner, store, device)
+            return {
+                "ok": True,
+                "user": _public_user(owner),
+                "session": session,
+                "requires_login": False,
+                "auto_login": True,
+            }
+        return {
+            "ok": True,
+            "requires_login": True,
+            "owner_hint": {
+                "username": owner.get("username", ""),
+                "display_name": owner.get("display_name", ""),
+            },
+        }
+
+
+def me(token: str) -> dict:
+    with _LOCK:
+        user, session = _session_user(token)
+        if not user or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True}
+        return {"ok": True, "user": _public_user(user), "session": session}
+
+
+def login(
+    username: str,
+    password: str,
+    device: dict | None = None,
+) -> dict:
+    with _LOCK:
+        store = _load_store()
+        owner = _ensure_owner(store)
+        normalized = str(username or "").strip().lower()
+        user = next(
+            (
+                item
+                for item in store.get("users") or []
+                if str(item.get("username") or "").strip().lower() == normalized
+            ),
+            None,
+        )
+        if not user:
+            return {"ok": False, "error": "用户名或密码不正确"}
+        if not user.get("password_hash"):
+            if user.get("id") == owner.get("id"):
+                return {
+                    "ok": False,
+                    "error": "所有者账号尚未设置密码；请先在本机自动登录后设置密码",
+                }
+            return {"ok": False, "error": "该账号尚未设置密码"}
+        expected = _hash_password(
+            password or "",
+            str(user.get("password_salt") or ""),
+            int(user.get("password_iterations") or PBKDF2_ITERATIONS),
+        )
+        if not hmac.compare_digest(expected, str(user.get("password_hash") or "")):
+            return {"ok": False, "error": "用户名或密码不正确"}
+        session = _new_session(user, store, device)
+        return {
+            "ok": True,
+            "user": _public_user(user),
+            "session": session,
+            "requires_login": False,
+        }
+
+
+def logout(token: str) -> dict:
+    with _LOCK:
+        session = _SESSIONS.pop(token, None)
+        if session:
+            _PRESENCE.pop(str(session.get("user_id") or ""), None)
+            _save_sessions()
+            store = _load_store()
+            actor = _find_user(store, str(session.get("user_id") or ""))
+            if actor:
+                _record_activity(actor, "logout", "退出了工作台")
+            _publish("presence", _team_snapshot(store))
+        return {"ok": True}
+
+
+def _session_public(token: str, session: dict, current_token: str = "") -> dict:
+    return {
+        "id": str(
+            session.get("id")
+            or "sess_" + hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+        ),
+        "created_at": session.get("created_at", ""),
+        "expires_at": session.get("expires_at", ""),
+        "last_seen_at": session.get("last_seen_at", ""),
+        "device_name": session.get("device_name", "网页端"),
+        "client_type": session.get("client_type", "web"),
+        "ip": session.get("ip", ""),
+        "current": token == current_token,
+    }
+
+
+def list_sessions(token: str) -> dict:
+    with _LOCK:
+        user, session = _session_user(token)
+        if not user or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True}
+        items = [
+            _session_public(item_token, item, token)
+            for item_token, item in _SESSIONS.items()
+            if str(item.get("user_id")) == str(user.get("id"))
+        ]
+        items.sort(
+            key=lambda item: item.get("last_seen_at", ""),
+            reverse=True,
+        )
+        return {
+            "ok": True,
+            "items": items,
+            "current_id": _session_public(token, session, token)["id"],
+        }
+
+
+def revoke_session(token: str, session_id: str) -> dict:
+    with _LOCK:
+        user, session = _session_user(token)
+        if not user or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True}
+        target_token = ""
+        for item_token, item in _SESSIONS.items():
+            if str(item.get("user_id")) != str(user.get("id")):
+                continue
+            if _session_public(item_token, item)["id"] == str(session_id):
+                target_token = item_token
+                break
+        if not target_token:
+            return {"ok": False, "error": "设备会话不存在"}
+        removed = _SESSIONS.pop(target_token, None)
+        _save_sessions()
+        if removed and target_token == token:
+            _PRESENCE.pop(str(user.get("id") or ""), None)
+            _publish("presence", _team_snapshot(_load_store()))
+        else:
+            _record_activity(
+                user,
+                "session_revoked",
+                f"撤销了设备 {(removed or {}).get('device_name', '未知设备')}",
+            )
+        return {"ok": True}
+
+
+def refresh_session(token: str, device: dict | None = None) -> dict:
+    with _LOCK:
+        user, session = _session_user(token)
+        if not user or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True}
+        merged_device = {
+            "device_name": session.get("device_name", "网页端"),
+            "client_type": session.get("client_type", "web"),
+            "user_agent": session.get("user_agent", ""),
+            "ip": session.get("ip", ""),
+        }
+        merged_device.update(device or {})
+        store = _load_store()
+        _SESSIONS.pop(token, None)
+        new_session = _new_session(
+            user,
+            store,
+            merged_device,
+            update_login=False,
+        )
+        _save_sessions()
+        return {
+            "ok": True,
+            "user": _public_user(user),
+            "session": new_session,
+        }
+
+
+def update_profile(token: str, payload: dict) -> dict:
+    with _LOCK:
+        user, session = _session_user(token)
+        if not user or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True}
+        store = _load_store()
+        target = _find_user(store, user.get("id", ""))
+        if not target:
+            return {"ok": False, "error": "账号不存在"}
+        display_name = str(payload.get("display_name") or "").strip()
+        executor_name = str(
+            payload.get("executor_name") or display_name
+        ).strip()
+        username = str(payload.get("username") or "").strip()
+        if not display_name:
+            return {"ok": False, "error": "显示名称不能为空"}
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", username):
+            return {
+                "ok": False,
+                "error": "用户名需为 3-32 位字母、数字、点、下划线或短横线",
+            }
+        for other in store.get("users") or []:
+            if (
+                other.get("id") != target.get("id")
+                and str(other.get("username") or "").strip().lower()
+                == username.lower()
+            ):
+                return {"ok": False, "error": "用户名已被使用"}
+        email = str(payload.get("email") or "").strip()
+        if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            return {"ok": False, "error": "邮箱格式不正确"}
+        avatar_color = str(payload.get("avatar_color") or "#72867a").strip()
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", avatar_color):
+            return {"ok": False, "error": "头像颜色格式不正确"}
+        target.update(
+            {
+                "display_name": display_name[:32],
+                "executor_name": executor_name[:32] or display_name[:32],
+                "username": username,
+                "title": str(payload.get("title") or "").strip()[:40],
+                "email": email[:120],
+                "phone": str(payload.get("phone") or "").strip()[:40],
+                "team_name": str(
+                    payload.get("team_name") or "我的工作台"
+                ).strip()[:60]
+                or "我的工作台",
+                "avatar_color": avatar_color,
+                "updated_at": _now(),
+            }
+        )
+        _save_store(store)
+        return {"ok": True, "user": _public_user(target)}
+
+
+def change_password(
+    token: str,
+    current_password: str,
+    new_password: str,
+) -> dict:
+    with _LOCK:
+        user, session = _session_user(token)
+        if not user or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True}
+        store = _load_store()
+        target = _find_user(store, user.get("id", ""))
+        if not target:
+            return {"ok": False, "error": "账号不存在"}
+        new_password = str(new_password or "")
+        if len(new_password) < 8:
+            return {"ok": False, "error": "新密码至少 8 位"}
+        if target.get("password_hash"):
+            expected = _hash_password(
+                current_password or "",
+                str(target.get("password_salt") or ""),
+                int(target.get("password_iterations") or PBKDF2_ITERATIONS),
+            )
+            if not hmac.compare_digest(
+                expected, str(target.get("password_hash") or "")
+            ):
+                return {"ok": False, "error": "当前密码不正确"}
+        salt = secrets.token_bytes(16).hex()
+        target["password_salt"] = salt
+        target["password_iterations"] = PBKDF2_ITERATIONS
+        target["password_hash"] = _hash_password(
+            new_password, salt, PBKDF2_ITERATIONS
+        )
+        target["password_sealed"] = _dpapi_protect(new_password)
+        target["updated_at"] = _now()
+        _save_store(store)
+        return {"ok": True, "user": _public_user(target)}
+
+
+def _normalize_role(role: str, default: str = "editor") -> str:
+    value = str(role or default).strip().lower()
+    return value if value in ROLE_LABELS and value != "owner" else default
+
+
+def _is_manager(user: dict) -> bool:
+    return str(user.get("role") or "") in {"owner", "admin"}
+
+
+def _require_manager(actor: dict | None) -> str:
+    if not actor:
+        return "登录已失效"
+    if not _is_manager(actor):
+        return "只有所有者或管理员可以管理成员"
+    return ""
+
+
+def _validate_member_identity(username: str, password: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", str(username or "")):
+        return "用户名需为 3-32 位字母、数字、点、下划线或短横线"
+    if len(str(password or "")) < 8:
+        return "密码至少 8 位"
+    return ""
+
+
+def _new_user_record(
+    username: str,
+    display_name: str,
+    password: str,
+    role: str,
+    team_name: str,
+) -> dict:
+    salt = secrets.token_bytes(16).hex()
+    normalized_role = _normalize_role(role, "editor")
+    return {
+        "id": "usr_" + uuid.uuid4().hex[:12],
+        "username": str(username or "").strip(),
+        "display_name": str(display_name or username or "成员").strip()[:32],
+        "executor_name": str(display_name or username or "成员").strip()[:32],
+        "role": normalized_role,
+        "role_label": ROLE_LABELS.get(normalized_role, "编辑"),
+        "title": "",
+        "email": "",
+        "phone": "",
+        "team_name": str(team_name or "我的工作台").strip()[:60] or "我的工作台",
+        "avatar_color": secrets.choice(
+            ["#72867a", "#5f7fa8", "#9a6d8f", "#a2784f", "#677f99", "#7b7d5c"]
+        ),
+        "password_hash": _hash_password(password, salt, PBKDF2_ITERATIONS),
+        "password_sealed": _dpapi_protect(password),
+        "password_salt": salt,
+        "password_iterations": PBKDF2_ITERATIONS,
+        "created_at": _now(),
+        "updated_at": _now(),
+        "last_login_at": "",
+    }
+
+
+def _prune_invites(store: dict) -> None:
+    now = time.time()
+    invites = []
+    for invite in store.get("invites") or []:
+        if float(invite.get("expires_ts") or 0) <= now:
+            continue
+        if int(invite.get("uses") or 0) >= int(invite.get("max_uses") or 1):
+            continue
+        invites.append(invite)
+    store["invites"] = invites
+
+
+def _public_invite(invite: dict) -> dict:
+    max_uses = int(invite.get("max_uses") or 1)
+    uses = int(invite.get("uses") or 0)
+    return {
+        "code": invite.get("code", ""),
+        "role": invite.get("role", "editor"),
+        "role_label": ROLE_LABELS.get(invite.get("role", "editor"), "编辑"),
+        "max_uses": max_uses,
+        "uses": uses,
+        "remaining_uses": max(0, max_uses - uses),
+        "created_at": invite.get("created_at", ""),
+        "expires_at": invite.get("expires_at", ""),
+    }
+
+
+def create_member(
+    token: str,
+    username: str,
+    display_name: str,
+    password: str,
+    role: str = "editor",
+) -> dict:
+    with _LOCK:
+        actor, session = _session_user(token)
+        if not actor or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True}
+        manager_error = _require_manager(actor)
+        if manager_error:
+            return {"ok": False, "error": manager_error}
+        normalized_role = _normalize_role(role, "editor")
+        if actor.get("role") == "admin" and normalized_role == "admin":
+            return {"ok": False, "error": "只有所有者可以添加管理员"}
+        identity_error = _validate_member_identity(username, password)
+        if identity_error:
+            return {"ok": False, "error": identity_error}
+        store = _load_store()
+        normalized = str(username or "").strip().lower()
+        if any(
+            str(item.get("username") or "").strip().lower() == normalized
+            for item in store.get("users") or []
+        ):
+            return {"ok": False, "error": "用户名已被使用"}
+        owner = _owner(store)
+        team_name = (owner or actor).get("team_name") or "我的工作台"
+        user = _new_user_record(
+            str(username).strip(),
+            display_name,
+            password,
+            normalized_role,
+            team_name,
+        )
+        store.setdefault("users", []).append(user)
+        _save_store(store)
+        _record_activity(
+            actor,
+            "member_added",
+            f"添加了成员 {user['display_name']}",
+        )
+        _publish("team", _team_snapshot(store))
+        return {"ok": True, "user": _public_user(user)}
+
+
+def create_invite(
+    token: str,
+    role: str = "editor",
+    expires_hours: int = 72,
+    max_uses: int = 1,
+) -> dict:
+    with _LOCK:
+        actor, session = _session_user(token)
+        if not actor or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True}
+        manager_error = _require_manager(actor)
+        if manager_error:
+            return {"ok": False, "error": manager_error}
+        normalized_role = "viewer"
+        hours = max(1, min(int(expires_hours or 72), 168))
+        uses = max(1, min(int(max_uses or 1), 20))
+        code = (
+            "WB-"
+            + secrets.token_hex(2).upper()
+            + "-"
+            + secrets.token_hex(2).upper()
+        )
+        expires_ts = time.time() + hours * 3600
+        invite = {
+            "code": code,
+            "role": normalized_role,
+            "created_by": actor.get("id", ""),
+            "created_at": _now(),
+            "expires_at": datetime.fromtimestamp(expires_ts)
+            .astimezone()
+            .isoformat(timespec="seconds"),
+            "expires_ts": expires_ts,
+            "max_uses": uses,
+            "uses": 0,
+            "used_by": [],
+        }
+        store = _load_store()
+        _prune_invites(store)
+        store.setdefault("invites", []).append(invite)
+        _save_store(store)
+        _record_activity(
+            actor,
+            "invite_created",
+            f"创建了 {ROLE_LABELS.get(normalized_role, '成员')} 邀请码",
+        )
+        return {"ok": True, "invite": _public_invite(invite)}
+
+
+def join_with_invite(
+    code: str,
+    username: str,
+    display_name: str,
+    password: str,
+    device: dict | None = None,
+) -> dict:
+    with _LOCK:
+        normalized_code = str(code or "").strip().upper()
+        if not normalized_code:
+            return {"ok": False, "error": "请输入邀请码"}
+        identity_error = _validate_member_identity(username, password)
+        if identity_error:
+            return {"ok": False, "error": identity_error}
+        store = _load_store()
+        _prune_invites(store)
+        invite = next(
+            (
+                item
+                for item in store.get("invites") or []
+                if str(item.get("code") or "").upper() == normalized_code
+            ),
+            None,
+        )
+        if not invite:
+            return {"ok": False, "error": "邀请码无效或已过期"}
+        normalized = str(username or "").strip().lower()
+        if any(
+            str(item.get("username") or "").strip().lower() == normalized
+            for item in store.get("users") or []
+        ):
+            return {"ok": False, "error": "用户名已被使用"}
+        owner = _owner(store)
+        team_name = (owner or {}).get("team_name") or "我的工作台"
+        user = _new_user_record(
+            str(username).strip(),
+            display_name,
+            password,
+            "viewer",
+            team_name,
+        )
+        store.setdefault("users", []).append(user)
+        invite["uses"] = int(invite.get("uses") or 0) + 1
+        invite.setdefault("used_by", []).append(user["id"])
+        _save_store(store)
+        session = _new_session(user, store, device)
+        _record_activity(
+            user,
+            "member_joined",
+            f"以只读身份加入了 {team_name}",
+        )
+        _publish("team", _team_snapshot(store))
+        return {
+            "ok": True,
+            "user": _public_user(user),
+            "session": session,
+            "requires_login": False,
+        }
+
+
+def update_member_role(token: str, user_id: str, role: str) -> dict:
+    with _LOCK:
+        actor, session = _session_user(token)
+        if not actor or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True}
+        manager_error = _require_manager(actor)
+        if manager_error:
+            return {"ok": False, "error": manager_error}
+        normalized_role = _normalize_role(role, "editor")
+        if actor.get("role") == "admin" and normalized_role == "admin":
+            return {"ok": False, "error": "只有所有者可以设置管理员"}
+        store = _load_store()
+        target = _find_user(store, user_id)
+        if not target:
+            return {"ok": False, "error": "成员不存在"}
+        if target.get("role") == "owner":
+            return {"ok": False, "error": "不能修改所有者角色"}
+        target["role"] = normalized_role
+        target["role_label"] = ROLE_LABELS.get(normalized_role, "编辑")
+        target["updated_at"] = _now()
+        _save_store(store)
+        _record_activity(
+            actor,
+            "member_role",
+            f"将 {target.get('display_name')} 设为 {target['role_label']}",
+        )
+        _publish("team", _team_snapshot(store))
+        return {"ok": True, "user": _public_user(target)}
+
+
+def remove_member(token: str, user_id: str) -> dict:
+    with _LOCK:
+        actor, session = _session_user(token)
+        if not actor or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True}
+        manager_error = _require_manager(actor)
+        if manager_error:
+            return {"ok": False, "error": manager_error}
+        if str(actor.get("id")) == str(user_id):
+            return {"ok": False, "error": "不能移除自己"}
+        store = _load_store()
+        target = _find_user(store, user_id)
+        if not target:
+            return {"ok": False, "error": "成员不存在"}
+        if target.get("role") == "owner":
+            return {"ok": False, "error": "不能移除所有者"}
+        if (
+            actor.get("role") == "admin"
+            and target.get("role") == "admin"
+        ):
+            return {"ok": False, "error": "管理员不能移除其他管理员"}
+        store["users"] = [
+            item for item in store.get("users") or [] if item.get("id") != user_id
+        ]
+        tokens = [
+            token_value
+            for token_value, item in _SESSIONS.items()
+            if str(item.get("user_id")) == str(user_id)
+        ]
+        for token_value in tokens:
+            _SESSIONS.pop(token_value, None)
+        _PRESENCE.pop(str(user_id), None)
+        _save_store(store)
+        _save_sessions()
+        _record_activity(
+            actor,
+            "member_removed",
+            f"移除了成员 {target.get('display_name')}",
+        )
+        _publish("team", _team_snapshot(store))
+        return {"ok": True}
+
+
+def reset_member_password(
+    token: str,
+    user_id: str,
+    new_password: str,
+) -> dict:
+    with _LOCK:
+        actor, session = _session_user(token)
+        if not actor or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True}
+        manager_error = _require_manager(actor)
+        if manager_error:
+            return {"ok": False, "error": manager_error}
+        password = str(new_password or "")
+        if len(password) < 8:
+            return {"ok": False, "error": "新密码至少 8 位"}
+        store = _load_store()
+        target = _find_user(store, user_id)
+        if not target:
+            return {"ok": False, "error": "成员不存在"}
+        if target.get("role") == "owner":
+            return {"ok": False, "error": "不能在这里重置所有者密码"}
+        if actor.get("role") == "admin" and target.get("role") == "admin":
+            return {"ok": False, "error": "管理员不能重置其他管理员密码"}
+        salt = secrets.token_bytes(16).hex()
+        target["password_salt"] = salt
+        target["password_iterations"] = PBKDF2_ITERATIONS
+        target["password_hash"] = _hash_password(
+            password,
+            salt,
+            PBKDF2_ITERATIONS,
+        )
+        target["password_sealed"] = _dpapi_protect(password)
+        target["updated_at"] = _now()
+        _save_store(store)
+        _record_activity(
+            actor,
+            "member_password_reset",
+            f"重置了 {target.get('display_name')} 的登录密码",
+        )
+        _publish("team", _team_snapshot(store))
+        return {"ok": True, "user": _public_user(target)}
+
+
+def reveal_member_password(token: str, user_id: str) -> dict:
+    with _LOCK:
+        actor, session = _session_user(token)
+        if not actor or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True}
+        manager_error = _require_manager(actor)
+        if manager_error:
+            return {"ok": False, "error": manager_error}
+        store = _load_store()
+        target = _find_user(store, user_id)
+        if not target:
+            return {"ok": False, "error": "成员不存在"}
+        if target.get("role") == "owner":
+            return {"ok": False, "error": "所有者密码不能在云端查看"}
+        if actor.get("role") == "admin" and target.get("role") == "admin":
+            return {"ok": False, "error": "管理员不能查看其他管理员密码"}
+        sealed = str(target.get("password_sealed") or "")
+        if not sealed:
+            return {
+                "ok": False,
+                "error": "该成员密码是旧版本设置，需重置一次后才能查看",
+            }
+        password = _dpapi_unprotect(sealed)
+        if not password:
+            return {
+                "ok": False,
+                "error": "密码无法解密，可能已更换电脑或 Windows 账号；请重置密码",
+            }
+        _record_activity(
+            actor,
+            "member_password_viewed",
+            f"查看了 {target.get('display_name')} 的登录密码",
+        )
+        return {
+            "ok": True,
+            "user": _public_user(target),
+            "password": password,
+        }
+
+
+def touch_presence(
+    token: str,
+    project_id: str = "",
+    activity: str = "",
+) -> dict:
+    with _LOCK:
+        user, session = _session_user(token)
+        if not user or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True}
+        user_id = str(user.get("id") or "")
+        previous = _PRESENCE.get(user_id, {})
+        was_online = _is_online(user_id)
+        project_value = str(project_id or "")[:160]
+        activity_value = str(activity or "")[:80]
+        _PRESENCE[user_id] = {
+            "last_seen_ts": time.time(),
+            "last_seen_at": _now(),
+            "project_id": project_value,
+            "activity": activity_value,
+        }
+        changed = (
+            not was_online
+            or previous.get("project_id") != project_value
+            or previous.get("activity") != activity_value
+        )
+        store = _load_store()
+        if changed:
+            _publish("presence", _team_snapshot(store))
+            if project_value and previous.get("project_id") != project_value:
+                _record_activity(
+                    user,
+                    "open_project",
+                    f"进入了项目 {project_value}",
+                    project_value,
+                )
+        return {"ok": True, **_team_snapshot(store)}
+
+
+def list_team(token: str) -> dict:
+    with _LOCK:
+        user, session = _session_user(token)
+        if not user or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True}
+        store = _load_store()
+        _prune_invites(store)
+        snapshot = _team_snapshot(store)
+        can_manage = _is_manager(user)
+        return {
+            "ok": True,
+            **snapshot,
+            "me": _public_user(user),
+            "can_manage": can_manage,
+            "invites": [
+                _public_invite(item) for item in store.get("invites") or []
+            ]
+            if can_manage
+            else [],
+            "activity": list(reversed(_ACTIVITY[-40:])),
+        }

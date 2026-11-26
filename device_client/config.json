@@ -1,0 +1,49 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8898,
+    "edge_path": "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+  },
+  "magpie": {
+    "url": "http://127.0.0.1:3425/v1/chat/completions",
+    "models_file": "D:/我的文件/AI模型工作区/workflow/workflow_platform/workflow_console/data/models.json",
+    "default_model": "workbuddy/auto",
+    "model_task_default_model": "workbuddy/deepseek-v4.1-flash",
+    "timeout_seconds": 120,
+    "model_task_timeout_seconds": 900,
+    "max_tokens": 3000,
+    "temperature": 0.2
+  },
+  "paths": {
+    "workspace": "D:/我的文件/AI模型工作区/Codex工作区/工作区",
+    "manju": "D:/我的文件/AI模型工作区/Codex工作区/工作区/manju_workspace",
+    "jianying": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/剪映剪辑与配乐",
+    "highlight": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/2026-10-21-09-50-19",
+    "deepseek": "D:/我的文件/AI模型工作区/DeepSeek工作区/漫剧工作区",
+    "safe_write": "D:/我的文件/AI模型工作区/workflow/workflow_platform/shared/safe_write.py",
+    "workflows": "D:/我的文件/AI模型工作区/workflow/workflow_platform/workflow_console/workflows.json",
+    "projects": "D:/我的文件/AI模型工作区/workflow/workflow_platform/workflow_console/projects.json",
+    "threads": "D:/我的文件/AI模型工作区/workflow/workflow_platform/workflow_console/data/threads",
+    "log": "D:/我的文件/AI模型工作区/workflow/workflow_platform/logs/workflow_console.log",
+    "action_log": "D:/我的文件/AI模型工作区/workflow/workflow_platform/logs/agent_actions.jsonl",
+    "hanshuang_db": "C:/Users/j/AppData/Local/ai-vidu-electron/User Data/database/hanshuangai.db",
+    "hanshuang_app": "D:/我的文件/寒霜/ai-vidu-electron/寒霜AI.exe",
+    "jianying_drafts": "D:/我的文件/剪映/草稿/JianyingPro Drafts"
+  },
+  "samples": {
+    "script": "D:/我的文件/AI模型工作区/Codex工作区/工作区/manju_workspace/01_剧本库/七零辣妈带六宝，大院闹翻天/原始剧本/七零辣妈带六宝，大院闹翻天.docx",
+    "split_dir": "D:/我的文件/AI模型工作区/Codex工作区/工作区/manju_workspace/01_剧本库/七零辣妈带六宝，大院闹翻天/分集TXT",
+    "storyboard": "D:/我的文件/AI模型工作区/Codex工作区/工作区/manju_workspace/03_分镜脚本/仿真人/七零辣妈带六宝，大院闹翻天/七零辣妈带六宝，大院闹翻天-1-分镜.txt",
+    "episode": "D:/我的文件/AI模型工作区/Codex工作区/工作区/manju_workspace/01_剧本库/七零辣妈带六宝，大院闹翻天/分集TXT/七零辣妈带六宝，大院闹翻天-01.txt",
+    "asset_json": "D:/我的文件/AI模型工作区/Codex工作区/工作区/manju_workspace/02_资产库/仿真人/七零辣妈带六宝，大院闹翻天/01_资产清单/资产清单.json",
+    "drama": "七零辣妈带六宝，大院闹翻天"
+  },
+  "ui": {
+    "title": "工作流总控台",
+    "refresh_ms": 20000
+  },
+  "safety": {
+    "protected_processes": ["寒霜AI.exe", "JianyingPro.exe", "WorkBuddy.exe"],
+    "forbidden_note": "寒霜库、剪映草稿、WorkBuddy 凭据、激活文件、设备指纹、任意 shell 均禁止。"
+  }
+}

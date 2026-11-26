@@ -1,0 +1,105 @@
+[
+  {
+    "id": "beibi",
+    "name": "被逼下乡，我闪婚糙汉当后妈",
+    "short": "被逼下乡",
+    "style": "3D漫 16:9",
+    "episodes": 58,
+    "status": "已结项",
+    "stage": "2026-11-04 结项",
+    "summary": "58 集 / 1,693 段分镜；35-58 出片 720/720；已交付。",
+    "blockers": [
+      "393/394 临时段是否删除待定"
+    ],
+    "paths": {
+      "script_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/01_剧本库/被逼下乡，我闪婚糙汉当后妈/分集TXT",
+      "asset_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/02_资产库/3D漫/被逼下乡，我闪婚糙汉当后妈",
+      "storyboard_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/03_分镜脚本/3D漫/被逼下乡，我闪婚糙汉当后妈",
+      "deliver_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/04_成片/被逼下乡，我闪婚糙汉当后妈"
+    }
+  },
+  {
+    "id": "qiling_s1",
+    "name": "七零辣妈带六宝，大院闹翻天",
+    "short": "七零 S1",
+    "style": "仿真人 9:16",
+    "episodes": 94,
+    "status": "停在中段",
+    "stage": "分镜完成，寒霜缺 1–20 集",
+    "summary": "94 集 / 1,814 段分镜；寒霜 1,441 条已出片；缺 1–20 集、12 个音色，21–94 双版本未裁决。",
+    "blockers": [
+      "寒霜缺 1–20 集",
+      "缺 12 个音色（102 处引用）",
+      "21–94 工作区版与库内版冲突"
+    ],
+    "paths": {
+      "script_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/01_剧本库/七零辣妈带六宝，大院闹翻天/分集TXT",
+      "asset_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/02_资产库/仿真人/七零辣妈带六宝，大院闹翻天",
+      "storyboard_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/03_分镜脚本/仿真人/七零辣妈带六宝，大院闹翻天",
+      "deliver_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/04_成片/七零辣妈带六宝，大院闹翻天"
+    }
+  },
+  {
+    "id": "qiling_jujue",
+    "name": "七零，拒绝换亲被疯批糙汉强宠",
+    "short": "七零拒绝换亲",
+    "style": "3D漫 16:9",
+    "episodes": 45,
+    "status": "25–44 未写库",
+    "stage": "5–24 已出片，25–44 未写库",
+    "summary": "45 集 / 1,031 段分镜；5–24 出片 521/521；25–44 共 20 集未写库。",
+    "blockers": [
+      "25–44 未写库",
+      "音色包三件套不自洽",
+      "E04/E05/E11 台词各多 1 句未裁决"
+    ],
+    "paths": {
+      "script_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/01_剧本库/七零，拒绝换亲被疯批糙汉强宠/分集TXT",
+      "asset_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/02_资产库/3D漫/七零，拒绝换亲被疯批糙汉强宠",
+      "storyboard_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/03_分镜脚本/3D漫/七零，拒绝换亲被疯批糙汉强宠",
+      "deliver_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/04_成片/七零，拒绝换亲被疯批糙汉强宠"
+    }
+  },
+  {
+    "id": "shadao",
+    "name": "什么仙道天道？呵！我修的是杀道",
+    "short": "杀道",
+    "style": "3D漫 16:9",
+    "episodes": 69,
+    "status": "1–15 未成段",
+    "stage": "19–49 出完，成品已交 98 条",
+    "summary": "69 集 / 1,484 段分镜；19–49 出片 735 条；1–15 未成段，60–69 未导成片。",
+    "blockers": [
+      "60–69 未导成片（32 条）",
+      "1–15 未成段",
+      "414/415/416 旧段 95 段待清"
+    ],
+    "paths": {
+      "script_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/01_剧本库/什么仙道天道？呵！我修的是杀道/分集TXT",
+      "asset_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/02_资产库/3D漫/什么仙道天道？呵！我修的是杀道",
+      "storyboard_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/03_分镜脚本/3D漫/什么仙道天道？呵！我修的是杀道",
+      "deliver_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/04_成片/什么仙道天道？呵！我修的是杀道"
+    }
+  },
+  {
+    "id": "qiling_s2",
+    "name": "七零辣妈带六宝_第二季",
+    "short": "七零 S2",
+    "style": "仿真人 9:16",
+    "episodes": 77,
+    "status": "刚接",
+    "stage": "G0 完成，待提资产",
+    "summary": "77 集 / 118,304 字；资产 131 张人物场景，道具未出；寒霜无根项目。",
+    "blockers": [
+      "道具未出",
+      "寒霜无根项目",
+      "分镜只有历史版，需按预演锚定重出"
+    ],
+    "paths": {
+      "script_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/01_剧本库/七零辣妈带六宝_第二季/分集TXT",
+      "asset_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/02_资产库/仿真人/七零辣妈带六宝_第二季",
+      "storyboard_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/03_分镜脚本/仿真人/七零辣妈带六宝_第二季",
+      "deliver_dir": "D:/我的文件/AI模型工作区/workbuddy工作区/WorkBuddy工作区数据/漫剧流水线/04_成片/七零辣妈带六宝_第二季"
+    }
+  }
+]

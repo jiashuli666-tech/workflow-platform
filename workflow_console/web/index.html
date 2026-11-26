@@ -1,0 +1,959 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>工作台</title>
+  <script>
+    try {
+      const saved = localStorage.getItem("workbench-theme");
+      const preview = new URLSearchParams(location.search).get("theme");
+      if (preview === "dark" || preview === "light") {
+        document.documentElement.dataset.theme = preview;
+      } else if (saved === "dark" || (!saved && matchMedia("(prefers-color-scheme: dark)").matches)) {
+        document.documentElement.dataset.theme = "dark";
+      }
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="style.css?v=20261125b2">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <button id="toggle-sidebar" class="workbench" type="button">工作台</button>
+
+      <div class="drama-center">
+        <div class="project-switcher">
+          <button id="project-trigger" class="project-trigger" type="button" aria-haspopup="menu" aria-expanded="false">
+            <span id="project-trigger-title">剧名</span>
+            <span class="project-trigger-chevron">⌄</span>
+          </button>
+          <div id="project-menu" class="project-menu hidden" role="menu">
+            <div id="project-menu-list" class="project-menu-list"></div>
+            <button id="project-menu-recovery" class="project-menu-recovery" type="button">
+              <span>撤回与风格修正</span>
+              <span>↩</span>
+            </button>
+          </div>
+          <select id="drama-select" class="drama-select" aria-label="剧名切换" tabindex="-1">
+            <option value="">剧名</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <button id="open-asset-gen" class="top-text" type="button">资产库</button>
+        <div class="activity-wrap">
+          <button id="agent-trigger" class="top-text activity-trigger" type="button" aria-label="打开子智能体列表">
+            <span class="activity-chip" title="正在执行的子智能体">
+              <span class="activity-icon">◈</span><b id="agent-count">0</b><span class="activity-label">个子智能体</span>
+            </span>
+          </button>
+          <div id="agent-popover" class="agent-popover hidden">
+            <div class="agent-popover-head">
+              <span>子智能体 · 实时进度</span>
+              <span id="agent-popover-count" class="agent-popover-count">0 个运行中</span>
+            </div>
+            <div id="agent-popover-list" class="agent-popover-list"></div>
+            <div class="agent-popover-foot">
+              <button id="agent-popover-all" class="mini-btn" type="button">查看全部任务</button>
+            </div>
+          </div>
+        </div>
+        <button id="task-trigger" class="top-text activity-trigger" type="button" aria-label="打开后台任务">
+          <span class="activity-chip" title="正在执行的后台任务">
+            <span class="activity-icon">▤</span><b id="task-count">0</b><span class="activity-label">个后台任务</span>
+          </span>
+        </button>
+        <button id="prompt-library" class="top-text" type="button">提示词</button>
+        <button id="style-anchor" class="top-text" type="button">风格</button>
+        <button id="toggle-viewer" class="viewer-dock-toggle" type="button"
+                aria-label="展开或收起文件面板" aria-pressed="false"
+                title="展开 / 收起文件面板">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3.5" y="5.5" width="17" height="13" rx="2.6"></rect>
+            <path d="M16.2 5.5v13"></path>
+          </svg>
+        </button>
+        <button id="add-project" class="top-text" type="button">添加项目</button>
+        <button id="theme-toggle" class="top-text theme-toggle" type="button" aria-label="切换深色或浅色模式">
+          <span id="theme-icon">☾</span>
+          <span id="theme-label">深色</span>
+        </button>
+        <button id="profile" class="avatar" type="button" aria-label="个人信息"><span id="profile-initials">我</span></button>
+        <div id="profile-popover" class="popover hidden">
+          <div id="profile-popover-name" class="popover-name">主理人</div>
+          <div id="profile-popover-role" class="popover-note">所有者 · 独立工作台</div>
+          <div id="profile-popover-login" class="popover-note">本机账号未载入</div>
+          <div class="popover-note" id="knowledge-stat">规则库读取中…</div>
+          <button id="open-account" class="popover-action" type="button">账号与登录</button>
+          <button id="open-rules" class="popover-action" type="button">打开规则库</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="layout" id="layout">
+      <aside class="sidebar" id="sidebar">
+        <div class="side-head">
+          <span>工序</span>
+          <button id="refresh-runs" class="side-link" type="button">刷新</button>
+        </div>
+        <div id="step-list" class="step-list">
+          <div class="loading">正在读取流水线…</div>
+        </div>
+        <div id="artifact-list" class="artifact-list"></div>
+      </aside>
+
+      <div id="resizer" class="resizer" title="拖动调整宽度；双击复位"></div>
+
+      <section class="chat">
+        <div id="chat-log" class="chat-log">
+          <div class="chat-empty" id="chat-empty">
+            <h1>拖入剧本</h1>
+            <p>或点击右上角“添加项目”。每个节点先出预览，确认后才写入正式目录。</p>
+            <button id="empty-add" class="btn primary" type="button">选择剧本</button>
+          </div>
+        </div>
+
+        <div class="composer">
+          <div id="repair-chip" class="repair-chip hidden">
+            <span class="repair-dot"></span>
+            <span class="repair-label">返修</span>
+            <b id="repair-name">未选择图片</b>
+            <span class="repair-note">基于当前图重生成</span>
+            <button id="repair-cancel" class="repair-cancel" type="button" aria-label="取消返修">×</button>
+          </div>
+          <div class="composer-editor">
+            <textarea id="chat-input" rows="1" placeholder="发消息或创建任务，直接说：跑提资产 / 确认后继续预演 / 撤回…"></textarea>
+          </div>
+          <div class="composer-toolbar">
+            <div class="composer-toolbar-left">
+              <button id="composer-plus" class="composer-plus" type="button" title="添加项目或文件" aria-label="添加项目或文件">+</button>
+              <label class="auto-toggle composer-auto" title="拆集确认后自动质检、提资产；产出仍会停下等待确认">
+                <input id="auto-run" type="checkbox">
+                <span>自动推进</span>
+              </label>
+            </div>
+            <div class="composer-toolbar-right">
+              <div class="model-control">
+                <span id="model-status-dot" class="model-status-dot unknown" title="模型状态未检测"></span>
+                <select id="model-select" class="model-select" aria-label="切换模型"></select>
+                <button id="model-api-manager" class="model-api-btn" type="button" title="管理模型 API">API</button>
+              </div>
+              <button id="send" class="send" type="button" aria-label="发送">↑</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div id="viewer-resizer" class="viewer-resizer" title="拖动调整文件面板宽度"></div>
+      <aside id="viewer" class="viewer">
+        <button id="viewer-rail" class="viewer-rail" type="button" title="展开文件面板">
+          <span>文件</span>
+          <span>‹</span>
+        </button>
+        <div class="viewer-head">
+          <div>
+            <div class="viewer-title">文件</div>
+            <div class="viewer-sub" id="viewer-sub">当前项目产物</div>
+          </div>
+          <div class="viewer-head-actions">
+            <button id="viewer-collapse" class="viewer-icon-btn" type="button" title="折叠文件面板">›</button>
+            <button id="viewer-close" class="modal-close" type="button" aria-label="关闭文件面板">×</button>
+          </div>
+        </div>
+        <div class="viewer-toolbar">
+          <select id="viewer-scope" class="viewer-scope" aria-label="文件范围"></select>
+          <button id="viewer-refresh" class="btn" type="button">刷新</button>
+        </div>
+        <div class="viewer-body">
+          <div id="viewer-list" class="viewer-list">
+            <div class="viewer-empty">打开项目后显示文件。</div>
+          </div>
+          <div id="viewer-preview" class="viewer-preview">
+            <div class="viewer-empty">选择左侧文件预览。</div>
+          </div>
+        </div>
+        <div class="viewer-actions">
+          <button id="viewer-open-folder" class="btn" type="button">打开当前文件夹</button>
+          <button id="viewer-open-file" class="btn" type="button" disabled>用系统打开</button>
+          <button id="viewer-wechat" class="btn hidden" type="button" title="复制当前图片到剪贴板，打开微信聊天后按 Ctrl+V 发送">复制图片</button>
+          <button id="viewer-repair" class="btn hidden" type="button" title="基于当前图重生成，不是像素级蒙版">用对话返修</button>
+          <button id="viewer-pick-final" class="btn primary hidden" type="button">设为终稿</button>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <div id="drop-overlay" class="drop-overlay">松开以添加剧本</div>
+
+  <div id="upload-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">添加项目</div>
+          <div class="modal-sub">只读取剧本正文，原文件不改动</div>
+        </div>
+        <button class="modal-close" type="button" data-close="upload-modal" aria-label="关闭">×</button>
+      </div>
+
+      <button id="file-drop" class="file-drop" type="button">
+        <span id="file-name">拖入 .docx / .txt，或点击选择</span>
+        <span class="file-note">支持整本剧本；按“第N集”自动拆分</span>
+      </button>
+      <input id="file-input" type="file" accept=".docx,.txt" hidden>
+
+      <div class="form-grid">
+        <label class="field">
+          <span>剧名</span>
+          <input id="project-drama" type="text" placeholder="例如：七零辣妈带六宝">
+        </label>
+        <label class="field">
+          <span>风格</span>
+          <select id="project-style">
+            <option value="real">仿真人</option>
+            <option value="3d">3D漫</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>起始集</span>
+          <input id="project-episode" type="text" value="01" inputmode="numeric">
+        </label>
+      </div>
+
+      <div class="modal-actions">
+        <button class="btn" type="button" data-close="upload-modal">取消</button>
+        <button id="upload-start" class="btn primary" type="button">开始流水线</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="edit-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title" id="edit-title">编辑产出</div>
+          <div class="modal-sub">保存到 staging；确认后才写入正式目录</div>
+        </div>
+        <button class="modal-close" type="button" data-close="edit-modal" aria-label="关闭">×</button>
+      </div>
+      <textarea id="edit-content" class="edit-content" spellcheck="false"></textarea>
+      <div class="modal-actions">
+        <span id="edit-count" class="edit-count"></span>
+        <span class="spacer"></span>
+        <button class="btn" type="button" data-close="edit-modal">取消</button>
+        <button id="edit-save" class="btn primary" type="button">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="asset-gen-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card asset-gen-card">
+      <div class="modal-head">
+        <div>
+          <div id="asset-gen-title" class="modal-title">字字动画生图</div>
+          <div id="asset-gen-subtitle" class="modal-sub">挑选资产后加入队列；最多 5 个同时生成，完成一个自动补位</div>
+        </div>
+        <button class="modal-close" type="button" data-close="asset-gen-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="asset-picker-top">
+        <div class="asset-types">
+          <label><input type="checkbox" id="asset-type-character" checked> 人物</label>
+          <label><input type="checkbox" id="asset-type-location" checked> 场景</label>
+          <label><input type="checkbox" id="asset-type-item" checked> 道具</label>
+        </div>
+        <input id="asset-search" class="asset-search" type="search" placeholder="搜索资产名称…">
+        <select id="asset-status-filter" class="asset-status-filter" aria-label="资产状态筛选">
+          <option value="all">全部状态</option>
+          <option value="ungenerated">未生成</option>
+          <option value="unfinished">未完成 / 未终稿</option>
+          <option value="candidate">有候选</option>
+          <option value="final">有终稿</option>
+        </select>
+        <div class="asset-picker-actions">
+          <button id="asset-select-ungenerated" class="mini-btn" type="button">全选未生成</button>
+          <button id="asset-select-visible" class="mini-btn" type="button">全选筛选结果</button>
+          <button id="asset-character-reopen" class="mini-btn" type="button" title="展开所有已定稿人物的候选，重新选择后逐个定稿">人物一键重新拍板</button>
+          <button id="asset-history-open" class="mini-btn" type="button" title="打开不可覆盖的历史资产版本，选择旧图加回候选区">历史资产库</button>
+          <button id="asset-final-json" class="mini-btn" type="button" title="把勾选的任意人物、场景、道具自由组合为 JSON，也可导出全部资产">组合 JSON</button>
+          <button id="asset-clear" class="mini-btn" type="button">清空</button>
+          <div class="asset-view-toggle" role="group" aria-label="资产展示方式">
+            <button id="asset-view-list" class="mini-btn active" type="button">列表</button>
+            <button id="asset-view-grid" class="mini-btn" type="button">宫格</button>
+          </div>
+        </div>
+      </div>
+      <div class="asset-picker-summary">
+        <span id="asset-picker-count">正在读取资产…</span>
+        <span id="asset-sync-summary">最多 5 个并发 · 已完成自动补位</span>
+      </div>
+      <div id="asset-picker-list" class="asset-picker-list">
+        <div class="viewer-empty">正在读取资产实体…</div>
+      </div>
+      <div class="asset-picker-footer">
+        <span class="style-hint">建议先设置风格垫图 / 前置提示词；不设置会自动继承上一部剧。</span>
+        <label class="field">
+          <span>每个资产候选数</span>
+          <input id="asset-generate-batch" type="number" min="1" max="4" value="1">
+        </label>
+      </div>
+      <div class="modal-actions">
+        <span id="asset-selected-count" class="asset-selected-count">已选 0 个</span>
+        <span class="spacer"></span>
+        <button id="asset-sync-all" class="btn" type="button" title="把本地资产清单中的全部实体同步到字字动画">同步全部到字字</button>
+        <button id="asset-pick-selected" class="btn" type="button" title="按每个资产当前选中的候选图批量定稿" disabled>一键定稿已选</button>
+        <button id="asset-sync-finals" class="btn" type="button" title="只同步到工作台终稿区，不改字字动画主图">同步选中终稿（工作台）</button>
+        <button id="asset-share" class="btn" type="button" title="把已选资产或当前筛选结果打包为 ZIP 分享">分享 / 转发</button>
+        <button class="btn" type="button" data-close="asset-gen-modal">取消</button>
+        <button id="asset-generate-start" class="btn primary" type="button">加入字字队列</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="asset-quick-preview" class="asset-quick-preview hidden">
+    <div class="asset-quick-preview-card">
+      <button id="asset-preview-close" class="modal-close" type="button" aria-label="关闭预览">×</button>
+      <button id="asset-preview-prev" class="asset-preview-nav asset-preview-prev" type="button" aria-label="上一张">‹</button>
+      <div class="asset-preview-stage">
+        <div id="asset-preview-canvas" class="asset-preview-canvas" title="Ctrl+滚轮或双指缩放；放大后可拖动，双击复位">
+          <img id="asset-preview-image" alt="" draggable="false">
+          <button id="asset-preview-zoom" class="asset-preview-zoom hidden" type="button" title="重置缩放">100%</button>
+        </div>
+        <div class="asset-preview-caption">
+          <div class="asset-preview-caption-left">
+            <div id="asset-preview-name" class="asset-preview-name"></div>
+            <div id="asset-preview-actions" class="asset-preview-actions">
+              <button id="asset-preview-pick" class="asset-preview-action primary" type="button">拍板当前</button>
+              <button id="asset-preview-modify" class="asset-preview-action" type="button">快速修改</button>
+              <button id="asset-preview-enhance" class="asset-preview-action" type="button">4K高清</button>
+              <button id="asset-preview-photoshop" class="asset-preview-action" type="button">PS 编辑</button>
+              <button id="asset-preview-wechat" class="asset-preview-action wechat" type="button" title="复制当前图片到剪贴板，打开微信聊天后按 Ctrl+V 发送">复制图片</button>
+              <button id="asset-preview-versions" class="asset-preview-action" type="button">查看多版</button>
+            </div>
+          </div>
+          <div id="asset-preview-counter" class="asset-preview-counter"></div>
+        </div>
+      </div>
+      <button id="asset-preview-next" class="asset-preview-nav asset-preview-next" type="button" aria-label="下一张">›</button>
+    </div>
+  </div>
+
+  <div id="asset-quick-modify-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <div id="asset-quick-modify-title" class="modal-title">快速修改资产</div>
+          <div class="modal-sub">只填写需要改变的细节；未提到的身份、主体和构图会尽量保持</div>
+        </div>
+        <button class="modal-close" type="button" data-close="asset-quick-modify-modal" aria-label="关闭">×</button>
+      </div>
+      <textarea id="asset-quick-modify-input" class="edit-content asset-quick-modify-input" spellcheck="false" placeholder="例如：修正右手手指；脸型和服装不变；去掉背景中的多余文字…"></textarea>
+      <div class="modal-actions">
+        <span class="edit-count">结果会作为新候选，不覆盖原图</span>
+        <span class="spacer"></span>
+        <button class="btn" type="button" data-close="asset-quick-modify-modal">取消</button>
+        <button id="asset-quick-modify-submit" class="btn primary" type="button">提交修改</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="asset-rerun-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card asset-rerun-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">重新梳理资产清单</div>
+          <div class="modal-sub">新版仍按剧本重新提取；请选择旧版资产如何参与合并</div>
+        </div>
+        <button class="modal-close" type="button" data-close="asset-rerun-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="asset-rerun-options">
+        <label class="asset-rerun-option selected">
+          <input type="radio" name="asset-preserve-mode" value="protagonists" checked>
+          <span><b>保留主角全部形态</b><small>保留女主、男主及其同一人物的所有服装/年龄/剧情形态；其他资产按新版剧本重提</small></span>
+        </label>
+        <label class="asset-rerun-option">
+          <input type="radio" name="asset-preserve-mode" value="none">
+          <span><b>不保留主角，完全重抽</b><small>不合并旧清单，全部以本次剧本梳理结果为准；旧图仍可从历史资产库加回</small></span>
+        </label>
+        <label class="asset-rerun-option">
+          <input type="radio" name="asset-preserve-mode" value="all">
+          <span><b>保留全部旧资产</b><small>新版提取后合并全部旧人物、场景和道具，适合只补充、不删减的情况</small></span>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button class="btn" type="button" data-close="asset-rerun-modal">取消</button>
+        <button id="asset-rerun-start" class="btn primary" type="button">按此方案重新提资产</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="asset-history-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card asset-history-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">历史资产库</div>
+          <div id="asset-history-subtitle" class="modal-sub">旧版终稿按版本永久保留；加回候选不会覆盖新版终稿</div>
+        </div>
+        <button class="modal-close" type="button" data-close="asset-history-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="asset-history-toolbar">
+        <select id="asset-history-version" class="asset-status-filter" aria-label="归档版本"><option value="all">全部归档版本</option></select>
+        <select id="asset-history-type" class="asset-status-filter" aria-label="资产类型">
+          <option value="all">全部类型</option><option value="character">人物</option><option value="location">场景</option><option value="item">道具</option>
+        </select>
+        <input id="asset-history-search" class="asset-search" type="search" placeholder="搜索历史资产名称…">
+        <button id="asset-history-select-visible" class="mini-btn" type="button">全选筛选结果</button>
+        <button id="asset-history-clear" class="mini-btn" type="button">清空</button>
+      </div>
+      <div id="asset-history-summary" class="asset-picker-summary">正在读取历史归档…</div>
+      <div id="asset-history-list" class="asset-history-list"><div class="viewer-empty">正在读取历史归档…</div></div>
+      <div class="modal-actions">
+        <span id="asset-history-selected" class="asset-selected-count">已选 0 个</span>
+        <span class="spacer"></span>
+        <button id="asset-history-restore" class="btn" type="button" disabled>加回候选</button>
+        <button id="asset-history-restore-generate" class="btn primary" type="button" disabled>加回候选并继续生新版</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="asset-hanshuang-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card asset-rerun-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">图片 + JSON 导入寒霜</div>
+          <div id="asset-hanshuang-subtitle" class="modal-sub">按寒霜标准预设包导出：presets.json + images/；勾选时只处理已选</div>
+        </div>
+        <button class="modal-close" type="button" data-close="asset-hanshuang-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="asset-hanshuang-section">
+        <b>选择寒霜资产模型接口</b>
+        <div class="asset-rerun-options compact">
+          <label class="asset-rerun-option selected">
+            <input type="radio" name="asset-hanshuang-region" value="cn" checked>
+            <span><b>国内模型</b><small>使用寒霜国内资产接口 `createAssetOnly`</small></span>
+          </label>
+          <label class="asset-rerun-option">
+            <input type="radio" name="asset-hanshuang-region" value="databao">
+            <span><b>CZ 模型</b><small>使用寒霜 CZ / Databao 资产接口</small></span>
+          </label>
+          <label class="asset-rerun-option">
+            <input type="radio" name="asset-hanshuang-region" value="wan3">
+            <span><b>万相模型</b><small>使用寒霜万相上传接口并写入万相资产库</small></span>
+          </label>
+        </div>
+      </div>
+      <label class="asset-hanshuang-create">
+        <input id="asset-hanshuang-create-project" type="checkbox" checked>
+        <span><b>新剧没有项目时自动创建寒霜项目</b><small>导入资产时同步创建同名根项目，之后可继续导分镜并行制作</small></span>
+      </label>
+      <div class="modal-actions">
+        <button class="btn" type="button" data-close="asset-hanshuang-modal">取消</button>
+        <button id="asset-hanshuang-zip" class="btn" type="button">仅生成 ZIP 压缩包</button>
+        <button id="asset-hanshuang-import" class="btn primary" type="button">打包并直接导入</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="asset-share-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card share-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">资产分享包已生成</div>
+          <div id="asset-share-summary" class="modal-sub">可以直接下载或打开分享文件夹。</div>
+        </div>
+        <button class="modal-close" type="button" data-close="asset-share-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="asset-share-file">
+        <span class="asset-share-icon">ZIP</span>
+        <div class="asset-share-info">
+          <b id="asset-share-name">资产分享.zip</b>
+          <span id="asset-share-path"></span>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="asset-share-open-folder" class="btn" type="button">打开分享文件夹</button>
+        <button id="asset-share-download" class="btn primary" type="button">下载 ZIP</button>
+        <button class="btn" type="button" data-close="asset-share-modal">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="missing-assets-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card missing-assets-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">分镜缺资产回补</div>
+          <div id="missing-assets-subtitle" class="modal-sub">
+            扫描分镜顶部缺资产提示，回补到资产清单并同步字字动画
+          </div>
+        </div>
+        <button class="modal-close" type="button" data-close="missing-assets-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="missing-assets-toolbar">
+        <span id="missing-assets-summary" class="missing-assets-summary">正在扫描…</span>
+        <input id="missing-assets-search" class="asset-search" type="search" placeholder="搜索缺资产名称…">
+        <span class="spacer"></span>
+        <button id="missing-select-pending" class="mini-btn" type="button">全选待补录</button>
+        <button id="missing-clear" class="mini-btn" type="button">清空</button>
+      </div>
+      <div id="missing-assets-list" class="missing-assets-list">
+        <div class="viewer-empty">正在扫描分镜缺资产…</div>
+      </div>
+      <div class="modal-actions">
+        <span id="missing-assets-status" class="asset-selected-count">已选 0 项</span>
+        <span class="spacer"></span>
+        <button id="missing-apply" class="btn primary" type="button">补入选中并同步字字</button>
+        <button id="missing-rerun" class="btn" type="button" disabled>重跑受影响分镜</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="style-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card wide style-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">风格锚点</div>
+          <div class="modal-sub">本剧专用垫图和前置提示词；不设置时自动继承上一部剧</div>
+        </div>
+        <button class="modal-close" type="button" data-close="style-modal" aria-label="关闭">×</button>
+      </div>
+      <div id="style-inherit-note" class="style-inherit-note hidden"></div>
+      <div class="style-section-head">
+        <span>统一垫图</span>
+        <span class="style-hint">最多 4 张，可拖入或选择；人物 / 场景 / 道具共用</span>
+      </div>
+      <div id="style-image-grid" class="style-image-grid"></div>
+      <input id="style-file-input" type="file" accept="image/*" multiple hidden>
+      <button id="style-add-image" class="btn style-add" type="button">+ 添加垫图</button>
+      <details id="style-image-history" class="style-library-block">
+        <summary>历史垫图库 <span id="style-image-history-count"></span></summary>
+        <div id="style-image-history-grid" class="style-image-grid history"></div>
+      </details>
+      <div class="style-prompts">
+        <div class="field style-prompt">
+          <div class="style-prompt-head">
+            <span>人物前置提示词</span>
+            <div class="style-version-tools">
+              <select id="style-character-version" aria-label="切换人物提示词版本">
+                <option value="">当前编辑</option>
+              </select>
+              <button id="style-character-save-version" class="mini-btn" type="button">存为新版本</button>
+            </div>
+          </div>
+          <textarea id="style-prompt-character" rows="3" placeholder="例如：3D动画电影角色资产卡，皮克斯三维质感，纯白背景，四栏角色设定图…"></textarea>
+        </div>
+        <label class="field style-prompt">
+          <span>场景前置提示词</span>
+          <textarea id="style-prompt-location" rows="3" placeholder="例如：场景背景图，不要出现人物，统一 3D 动画电影质感…"></textarea>
+        </label>
+        <label class="field style-prompt">
+          <span>道具前置提示词</span>
+          <textarea id="style-prompt-item" rows="3" placeholder="例如：物品图，使用空白背景，统一 3D 动画电影质感…"></textarea>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <span id="style-status" class="style-status"></span>
+        <span class="spacer"></span>
+        <button class="btn" type="button" data-close="style-modal">取消</button>
+        <button id="style-save" class="btn primary" type="button">保存并应用到本剧</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="project-recovery-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card rollback-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">撤回与风格修正</div>
+          <div class="modal-sub">先备份旧产物，再回退状态；不会自动回滚寒霜数据库</div>
+        </div>
+        <button class="modal-close" type="button" data-close="project-recovery-modal" aria-label="关闭">×</button>
+      </div>
+      <div id="recovery-summary" class="rollback-summary"></div>
+      <div class="rollback-section">
+        <div class="rollback-section-head">
+          <span>项目风格</span>
+          <span id="recovery-current-style" class="rollback-current"></span>
+        </div>
+        <div class="rollback-inline">
+          <select id="recovery-style" aria-label="修改项目风格">
+            <option value="real">仿真人</option>
+            <option value="3d">3D漫</option>
+          </select>
+          <button id="recovery-style-apply" class="btn primary" type="button">切换并回退</button>
+        </div>
+        <div class="rollback-note">
+          保留拆集；回退提资产、生资产、白膜预演、出分镜及后续。已有风格垫图和提示词会保留，切换后请在「风格」中重新确认。
+        </div>
+      </div>
+      <div class="rollback-section">
+        <div class="rollback-section-head">
+          <span>撤回工序</span>
+          <span class="rollback-current">选中项及后续一起回退</span>
+        </div>
+        <div class="rollback-inline">
+          <select id="recovery-stage" aria-label="选择撤回工序">
+            <option value="assets">提资产</option>
+            <option value="asset_gen">生资产</option>
+            <option value="previz">白膜预演</option>
+            <option value="storyboard">出分镜</option>
+            <option value="storyboard_check">分镜质检</option>
+            <option value="split_check">拆集质检</option>
+            <option value="split">拆集</option>
+          </select>
+          <button id="recovery-stage-apply" class="btn" type="button">撤回该步及后续</button>
+        </div>
+        <div class="rollback-note">
+          当前正式产物和 staging 会移入 _备份/撤回；若已经落库寒霜，需要你在寒霜里另行处理。
+        </div>
+      </div>
+      <div class="modal-actions">
+        <span id="recovery-status" class="style-status"></span>
+        <span class="spacer"></span>
+        <button class="btn" type="button" data-close="project-recovery-modal">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="model-api-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card model-api-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">模型 API 管理</div>
+          <div class="modal-sub">密钥只保存在本机 models.json，不会在界面回显</div>
+        </div>
+        <button class="modal-close" type="button" data-close="model-api-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="model-api-list-head">
+        <span>已配置模型</span>
+        <button id="model-check-all" class="mini-btn" type="button">检测全部</button>
+      </div>
+      <div id="model-api-list" class="model-api-list"></div>
+      <div class="model-api-form">
+        <div class="model-api-form-title">添加 / 更新 API</div>
+        <div class="form-grid model-api-grid">
+          <label class="field">
+            <span>模型 ID</span>
+            <input id="model-api-id" type="text" placeholder="例如 openai/gpt-5" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>显示名称</span>
+            <input id="model-api-name" type="text" placeholder="模型名称" autocomplete="off">
+          </label>
+          <label class="field model-api-wide">
+            <span>接口地址</span>
+            <input id="model-api-url" type="url" placeholder="https://api.example.com/v1/chat/completions" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>API Key</span>
+            <input id="model-api-key" type="password" placeholder="更新时留空表示不修改" autocomplete="new-password">
+          </label>
+          <label class="field">
+            <span>供应商（可选）</span>
+            <input id="model-api-vendor" type="text" placeholder="custom" autocomplete="off">
+          </label>
+        </div>
+        <label class="model-api-check">
+          <input id="model-api-tools" type="checkbox" checked>
+          <span>支持工具调用</span>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <span id="model-api-status" class="style-status"></span>
+        <span class="spacer"></span>
+        <button class="btn" type="button" data-close="model-api-modal">关闭</button>
+        <button id="model-api-save" class="btn primary" type="button">保存 API</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="storyboard-rerun-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card storyboard-rerun-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">重抽分镜</div>
+          <div class="modal-sub">单选、多选或全选重抽；未选中的集保留现有 staging</div>
+        </div>
+        <button class="modal-close" type="button" data-close="storyboard-rerun-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="storyboard-rerun-toolbar">
+        <input id="storyboard-rerun-search" class="asset-search" type="search" placeholder="搜索集号…">
+        <button id="storyboard-rerun-failed" class="mini-btn" type="button">只选失败集</button>
+        <button id="storyboard-rerun-dirty" class="mini-btn" type="button">只选资产已更新</button>
+        <button id="storyboard-rerun-all" class="mini-btn" type="button">全选</button>
+        <button id="storyboard-rerun-clear" class="mini-btn" type="button">清空</button>
+      </div>
+      <div id="storyboard-rerun-list" class="storyboard-rerun-list">
+        <div class="viewer-empty">正在读取分镜集…</div>
+      </div>
+      <div class="modal-actions">
+        <span id="storyboard-rerun-count" class="asset-selected-count">已选 0 集</span>
+        <span class="spacer"></span>
+        <select id="storyboard-rerun-concurrency" class="episode-select" aria-label="并行数量">
+          <option value="3">并行 3</option>
+          <option value="4">并行 4</option>
+          <option value="5">并行 5</option>
+        </select>
+        <button id="storyboard-rerun-everything" class="btn" type="button">一键全部重抽</button>
+        <button id="storyboard-rerun-start" class="btn primary" type="button" disabled>重抽选中</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="account-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card account-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">账号与登录</div>
+          <div class="modal-sub">本地账号；以后开放团队协作时沿用同一身份和权限</div>
+        </div>
+        <button class="modal-close" type="button" data-close="account-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="account-hero">
+        <div id="account-avatar" class="account-avatar">我</div>
+        <div class="account-hero-main">
+          <div id="account-display-name" class="account-hero-name">主理人</div>
+          <div id="account-hero-meta" class="account-hero-meta">所有者 · 独立工作台</div>
+          <div id="account-session-badge" class="account-session-badge">本机自动登录</div>
+        </div>
+        <button id="account-logout" class="btn" type="button">退出登录</button>
+      </div>
+      <div class="account-section">
+        <div class="account-section-title">个人资料</div>
+        <div class="account-grid">
+          <label class="field">
+            <span>显示名称</span>
+            <input id="account-display-input" type="text" maxlength="32" autocomplete="name">
+          </label>
+          <label class="field">
+            <span>执行者署名</span>
+            <input id="account-executor-input" type="text" maxlength="32" placeholder="用于对话和工序记录">
+          </label>
+          <label class="field">
+            <span>用户名</span>
+            <input id="account-username-input" type="text" maxlength="32" autocomplete="username">
+          </label>
+          <label class="field">
+            <span>职位 / 角色</span>
+            <input id="account-title-input" type="text" maxlength="40" placeholder="项目主理人">
+          </label>
+          <label class="field">
+            <span>团队名称</span>
+            <input id="account-team-input" type="text" maxlength="60" placeholder="我的工作台">
+          </label>
+          <label class="field">
+            <span>邮箱</span>
+            <input id="account-email-input" type="email" maxlength="120" autocomplete="email">
+          </label>
+          <label class="field">
+            <span>手机号</span>
+            <input id="account-phone-input" type="tel" maxlength="40" autocomplete="tel">
+          </label>
+          <label class="field account-color-field">
+            <span>头像颜色</span>
+            <input id="account-color-input" type="color" value="#72867a">
+          </label>
+        </div>
+        <div class="account-section-note">
+          执行者署名会写入对话、工序和操作记录；不同账号登录后会显示各自的名字。
+        </div>
+        <div class="account-inline-actions">
+          <span id="account-save-status" class="style-status"></span>
+          <button id="account-save" class="btn primary" type="button">保存资料</button>
+        </div>
+      </div>
+      <div class="account-section">
+        <div class="account-section-title-row">
+          <div class="account-section-title">本机设备与软件</div>
+          <button id="device-refresh" class="mini-btn" type="button">重新扫描</button>
+        </div>
+        <div id="device-summary" class="device-summary">
+          <span>打开账号面板时自动识别本机软件。</span>
+        </div>
+        <div id="device-agent-hint" class="device-agent-hint hidden"></div>
+        <div id="device-list" class="device-list">
+          <div class="viewer-empty">正在准备扫描…</div>
+        </div>
+        <div class="account-section-note device-note">
+          只读扫描本机路径、版本与运行状态；激活码仅显示尾号掩码，不返回原始值。
+        </div>
+      </div>
+      <div class="account-section">
+        <div class="account-section-title">登录安全</div>
+        <div id="account-password-note" class="account-section-note">
+          尚未设置登录密码。设置后，团队其他成员可以使用账号密码登录。
+        </div>
+        <div class="account-grid account-password-grid">
+          <label class="field">
+            <span>当前密码</span>
+            <input id="account-current-password" type="password" autocomplete="current-password">
+          </label>
+          <label class="field">
+            <span>新密码</span>
+            <input id="account-new-password" type="password" autocomplete="new-password">
+          </label>
+          <label class="field">
+            <span>确认新密码</span>
+            <input id="account-confirm-password" type="password" autocomplete="new-password">
+          </label>
+        </div>
+        <div class="account-inline-actions">
+          <span id="account-password-status" class="style-status"></span>
+          <button id="account-password-save" class="btn" type="button">设置 / 修改密码</button>
+        </div>
+      </div>
+      <div class="account-section account-session-section">
+        <div class="account-section-title">当前会话</div>
+        <div id="account-session-info" class="account-session-info"></div>
+        <div class="account-section-note">
+          当前为单机本地账号。后续开启团队协作时，可在这里邀请成员并分配项目权限。
+        </div>
+      </div>
+      <div class="modal-actions">
+        <span class="spacer"></span>
+        <button class="btn" type="button" data-close="account-modal">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="login-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card account-login-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">登录工作台</div>
+          <div class="modal-sub">登录，或使用邀请码加入团队工作台</div>
+        </div>
+        <button class="modal-close" type="button" data-close="login-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="account-login-hero">
+        <div id="login-avatar" class="account-avatar">我</div>
+        <div>
+          <div id="login-hint-name" class="account-hero-name">所有者账号</div>
+          <div class="account-hero-meta">请输入用户名和密码</div>
+        </div>
+      </div>
+      <div class="account-grid account-login-grid">
+        <label class="field">
+          <span>用户名</span>
+          <input id="login-username" type="text" autocomplete="username">
+        </label>
+        <label class="field">
+          <span>密码</span>
+          <input id="login-password" type="password" autocomplete="current-password">
+        </label>
+      </div>
+      <div class="account-inline-actions">
+        <span id="login-status" class="style-status"></span>
+        <button id="login-submit" class="btn primary" type="button">登录</button>
+      </div>
+      <details id="login-join-block" class="login-join-block">
+        <summary>没有账号？使用邀请码注册</summary>
+        <div class="login-join-form">
+          <label class="field">
+            <span>邀请码</span>
+            <input id="login-join-code" type="text" placeholder="WB-XXXX-XXXX" autocomplete="off">
+          </label>
+          <div class="account-grid">
+            <label class="field">
+              <span>用户名</span>
+              <input id="login-join-username" type="text" placeholder="拼音或英文" autocomplete="username">
+            </label>
+            <label class="field">
+              <span>显示名称</span>
+              <input id="login-join-name" type="text" placeholder="你的名字" autocomplete="name">
+            </label>
+          </div>
+          <label class="field">
+            <span>设置密码</span>
+            <input id="login-join-password" type="password" placeholder="至少 8 位" autocomplete="new-password">
+          </label>
+          <div class="account-inline-actions">
+            <span id="login-join-status" class="style-status"></span>
+            <button id="login-join-submit" class="btn primary" type="button">注册并进入</button>
+          </div>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <div id="prompt-library-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card prompt-library-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">提示词库</div>
+          <div class="modal-sub">现行提示词默认展开；说明版和归档提示词折叠</div>
+        </div>
+        <button class="modal-close" type="button" data-close="prompt-library-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="prompt-library-body">
+        <div class="prompt-library-nav">
+          <div class="prompt-nav-head"><span>最新 / 现行</span><span id="prompt-current-count"></span></div>
+          <div id="prompt-current-list" class="prompt-nav-list"></div>
+          <details id="prompt-docs-group" class="prompt-nav-group">
+            <summary>说明版 <span id="prompt-docs-count"></span></summary>
+            <div id="prompt-docs-list" class="prompt-nav-list compact"></div>
+          </details>
+          <details id="prompt-archive-group" class="prompt-nav-group archive-sticky">
+            <summary>归档提示词 <span id="prompt-archive-count"></span></summary>
+            <div id="prompt-archive-list" class="prompt-nav-list compact archive"></div>
+          </details>
+        </div>
+        <div id="prompt-library-preview" class="prompt-library-preview">
+          <div class="viewer-empty">选择左侧提示词查看内容。</div>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <span id="prompt-library-status" class="style-status"></span>
+        <span class="spacer"></span>
+        <button id="prompt-open-system" class="btn" type="button" disabled>用系统打开</button>
+        <button id="prompt-open-viewer" class="btn" type="button" disabled>在右侧面板查看</button>
+        <button class="btn primary" type="button" data-close="prompt-library-modal">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="subtasks-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card subtasks-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">子任务</div>
+          <div class="modal-sub">长任务独立运行，主聊天继续可用；可同时创建多个后台任务</div>
+        </div>
+        <button class="modal-close" type="button" data-close="subtasks-modal" aria-label="关闭">×</button>
+      </div>
+      <div id="subtask-list" class="subtask-list"></div>
+      <div class="subtask-create">
+        <button class="btn" type="button" data-subtask="asset">+ 生资产任务</button>
+        <button class="btn" type="button" data-subtask="previz">+ 批量预演任务</button>
+        <button class="btn" type="button" data-subtask="storyboard">+ 批量出分镜</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="agent-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card agent-card">
+      <div class="modal-head agent-head">
+        <div>
+          <div class="modal-title" id="agent-title">子智能体</div>
+          <div class="modal-sub" id="agent-sub">等待选择</div>
+        </div>
+        <div class="agent-head-actions">
+          <button id="agent-open-content" class="btn" type="button" disabled>查看完整分镜</button>
+          <button id="agent-back" class="btn" type="button">返回工作台</button>
+          <button id="agent-close" class="modal-close" type="button" aria-label="关闭">×</button>
+        </div>
+      </div>
+      <div id="agent-log" class="agent-log"></div>
+      <div class="agent-composer">
+        <textarea id="agent-input" rows="1" placeholder="对该集子智能体说点什么…"></textarea>
+        <button id="agent-send" class="send" type="button" aria-label="发送">↑</button>
+      </div>
+    </div>
+  </div>
+
+  <input id="asset-import-input" type="file" accept="image/*" multiple hidden>
+
+  <div id="toast" class="toast"></div>
+<script src="app.js?v=20261125b2"></script>
+</body>
+</html>

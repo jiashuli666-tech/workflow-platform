@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>加入工作台</title>
+  <style>
+    :root {
+      --bg: #08090d;
+      --surface: rgba(29, 30, 36, 0.76);
+      --surface-soft: rgba(255, 255, 255, 0.045);
+      --line: rgba(255, 255, 255, 0.1);
+      --text: #f5f5f7;
+      --muted: #a1a1aa;
+      --soft: #71717a;
+      --blue: #0a84ff;
+      --blue-soft: rgba(10, 132, 255, 0.13);
+      --red: #ff7d86;
+      --green: #55c98a;
+      --shadow: 0 28px 80px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+    :root[data-theme="light"] {
+      --bg: #edf0f7;
+      --surface: rgba(255, 255, 255, 0.74);
+      --surface-soft: rgba(255, 255, 255, 0.44);
+      --line: rgba(60, 60, 67, 0.13);
+      --text: #111114;
+      --muted: #6e6e76;
+      --soft: #a0a0a8;
+      --blue: #0a84ff;
+      --blue-soft: rgba(10, 132, 255, 0.1);
+      --red: #c64d58;
+      --green: #2f9a63;
+      --shadow: 0 24px 70px rgba(31, 39, 66, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background:
+        radial-gradient(110% 70% at 6% -10%, rgba(10, 132, 255, 0.2) 0%, rgba(10, 132, 255, 0) 60%),
+        radial-gradient(80% 58% at 96% 4%, rgba(191, 90, 242, 0.13) 0%, rgba(191, 90, 242, 0) 62%),
+        radial-gradient(90% 70% at 50% 110%, rgba(64, 180, 190, 0.12) 0%, rgba(64, 180, 190, 0) 66%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display",
+        "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    :root[data-theme="light"] body {
+      background:
+        radial-gradient(110% 70% at 6% -10%, rgba(114, 164, 255, 0.34) 0%, rgba(114, 164, 255, 0) 60%),
+        radial-gradient(80% 58% at 96% 4%, rgba(255, 164, 218, 0.22) 0%, rgba(255, 164, 218, 0) 62%),
+        radial-gradient(90% 70% at 50% 110%, rgba(126, 224, 255, 0.26) 0%, rgba(126, 224, 255, 0) 66%),
+        linear-gradient(155deg, #f9fafe 0%, #eef1f7 52%, #e9edf5 100%);
+    }
+    .card {
+      width: min(460px, 100%);
+      padding: 28px;
+      border: 1px solid var(--line);
+      border-radius: 28px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(36px) saturate(180%);
+      -webkit-backdrop-filter: blur(36px) saturate(180%);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .mark {
+      width: 46px;
+      height: 46px;
+      display: grid;
+      place-items: center;
+      flex: 0 0 46px;
+      border-radius: 16px;
+      background: linear-gradient(145deg, #3ba4ff, #0a7df0 55%, #5e5ce6);
+      color: #fff;
+      font-size: 19px;
+      font-weight: 700;
+      box-shadow: 0 12px 30px rgba(10, 132, 255, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    }
+    h1, p { margin: 0; }
+    h1 { font-size: 26px; font-weight: 640; letter-spacing: -0.045em; }
+    .kicker { color: var(--soft); font-size: 8px; font-weight: 600; letter-spacing: 0.18em; }
+    .sub { margin-top: 7px; color: var(--muted); font-size: 10px; line-height: 1.65; }
+    .form { display: flex; flex-direction: column; gap: 11px; margin-top: 24px; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field > span { color: var(--muted); font-size: 9px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+    input {
+      width: 100%;
+      height: 42px;
+      padding: 0 12px;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      outline: none;
+      background: var(--surface-soft);
+      color: var(--text);
+      font: inherit;
+      font-size: 12px;
+    }
+    input:focus {
+      border-color: color-mix(in srgb, var(--blue) 50%, var(--line));
+      box-shadow: 0 0 0 3px var(--blue-soft);
+    }
+    .actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; }
+    .status { flex: 1; color: var(--muted); font-size: 9px; line-height: 1.5; }
+    .status.bad { color: var(--red); }
+    .status.ok { color: var(--green); }
+    button {
+      min-height: 42px;
+      padding: 0 18px;
+      border: 1px solid rgba(10, 132, 255, 0.74);
+      border-radius: 999px;
+      background: linear-gradient(180deg, #329cff, #0a7df0);
+      color: #fff;
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      box-shadow: 0 9px 24px rgba(10, 132, 255, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.26);
+    }
+    button:disabled { opacity: 0.48; cursor: default; }
+    .foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+    .foot a, .foot button.link {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 9px;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .foot a:hover, .foot button.link:hover { color: var(--text); }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand">
+      <div class="mark">云</div>
+      <div>
+        <p class="kicker">WORKSPACE INVITE</p>
+        <h1>加入工作台</h1>
+        <p class="sub">使用管理员给你的邀请码注册。新成员默认只读，权限由云端管理员分配。</p>
+      </div>
+    </div>
+
+    <div class="form">
+      <label class="field">
+        <span>邀请码</span>
+        <input id="code" placeholder="WB-XXXX-XXXX" autocomplete="off">
+      </label>
+      <div class="row">
+        <label class="field">
+          <span>用户名</span>
+          <input id="username" placeholder="拼音或英文" autocomplete="username">
+        </label>
+        <label class="field">
+          <span>显示名称</span>
+          <input id="display-name" placeholder="你的名字" autocomplete="name">
+        </label>
+      </div>
+      <label class="field">
+        <span>设置密码</span>
+        <input id="password" type="password" placeholder="至少 8 位" autocomplete="new-password">
+      </label>
+      <div class="actions">
+        <span id="status" class="status"></span>
+        <button id="submit" type="button">注册并进入</button>
+      </div>
+    </div>
+
+    <div class="foot">
+      <button class="link" id="theme" type="button">切换主题</button>
+      <a href="/">已有账号？去登录</a>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const params = new URLSearchParams(location.search);
+    $("code").value = params.get("code") || params.get("join") || "";
+
+    function setStatus(text, kind = "") {
+      $("status").textContent = text;
+      $("status").className = `status ${kind}`.trim();
+    }
+
+    function setTheme(theme) {
+      document.documentElement.dataset.theme = theme;
+      localStorage.setItem("workbench-theme", theme);
+      $("theme").textContent = theme === "dark" ? "切换浅色" : "切换深色";
+    }
+
+    const savedTheme = localStorage.getItem("workbench-theme");
+    setTheme(savedTheme === "light" ? "light" : "dark");
+    $("theme").addEventListener("click", () => {
+      setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+    });
+
+    async function submit() {
+      const code = $("code").value.trim().toUpperCase();
+      const username = $("username").value.trim();
+      const displayName = $("display-name").value.trim();
+      const password = $("password").value;
+      if (!code) return setStatus("请输入邀请码", "bad");
+      if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username)) {
+        return setStatus("用户名需为 3-32 位字母、数字或 . _ -", "bad");
+      }
+      if (password.length < 8) return setStatus("密码至少 8 位", "bad");
+      $("submit").disabled = true;
+      setStatus("正在注册…");
+      try {
+        const response = await fetch("/api/team/join", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            code,
+            username,
+            display_name: displayName || username,
+            password,
+          }),
+        });
+        const data = await response.json();
+        if (!data.ok) throw new Error(data.error || "注册失败");
+        if (data.session?.token) {
+          localStorage.setItem("workbench-account-token", data.session.token);
+        }
+        setStatus(`加入成功：${data.user.display_name} · ${data.user.role_label}`, "ok");
+        setTimeout(() => {
+          location.href = "/";
+        }, 650);
+      } catch (error) {
+        setStatus(error.message, "bad");
+        $("submit").disabled = false;
+      }
+    }
+
+    $("submit").addEventListener("click", submit);
+    $("password").addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        submit();
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,252 @@
+{
+  "groups": [
+    {
+      "id": "pre",
+      "name": "前期",
+      "stages": [
+        {
+          "id": "split",
+          "label": "拆集",
+          "desc": "按“第N集”拆分整本剧本，先出 staging 预览，确认后才写入正式目录。",
+          "executor": "pipeline",
+          "deliverable": "分集 TXT"
+        },
+        {
+          "id": "split_check",
+          "label": "拆集质检",
+          "desc": "逐字比对原文，检查命名、集号连续性和漏句改字。",
+          "executor": "pipeline",
+          "deliverable": "拆集质检报告"
+        },
+        {
+          "id": "assets",
+          "label": "提资产",
+          "desc": "用 magpie 从整本剧本提取人物、场景、道具资产清单，确认后入库。",
+          "executor": "pipeline",
+          "deliverable": "资产清单 JSON"
+        },
+        {
+          "id": "asset_gen",
+          "label": "生资产",
+          "desc": "按资产清单生成人物卡、场景图和道具图，供分镜与寒霜绑定使用。",
+          "executor": "manual",
+          "deliverable": "资产图 / 资产卡"
+        },
+        {
+          "id": "previz",
+          "label": "白膜预演",
+          "desc": "基于已生成并定稿的人物、场景和道具资产，用本地 Python 引擎生成场景图、段图、索引和 16:9 白膜图。",
+          "executor": "pipeline",
+          "deliverable": "白膜预演包"
+        },
+        {
+          "id": "storyboard",
+          "label": "出分镜",
+          "desc": "按分集剧本和已确认资产清单生成分镜，先出 staging，人工可编辑。",
+          "executor": "pipeline",
+          "deliverable": "分镜 TXT"
+        },
+        {
+          "id": "storyboard_check",
+          "label": "分镜质检",
+          "desc": "3D 与仿真人分别用对应检查器检查格式、镜头、台词、资产和禁词。",
+          "executor": "pipeline",
+          "deliverable": "分镜质检报告"
+        }
+      ]
+    },
+    {
+      "id": "hanshuang",
+      "name": "落库",
+      "stages": [
+        {
+          "id": "import_storyboard",
+          "label": "导分镜",
+          "desc": "把定稿分镜写入寒霜工程；写库前必须完全退出寒霜并备份库。",
+          "executor": "manual",
+          "deliverable": "寒霜分镜工程"
+        },
+        {
+          "id": "import_assets",
+          "label": "导资产",
+          "desc": "把资产图与资产清单导入寒霜并完成绑定，确认无裸 @、无悬空 ID。",
+          "executor": "manual",
+          "deliverable": "资产绑定记录"
+        },
+        {
+          "id": "voice",
+          "label": "补音色",
+          "desc": "补全角色音色槽，确保每个说话角色都有可用音色。",
+          "executor": "manual",
+          "deliverable": "音色清单"
+        },
+        {
+          "id": "output_check",
+          "label": "出片质检",
+          "desc": "导资产与补音色双绿后再出片，检查成片画面、声音和集号。",
+          "executor": "manual",
+          "deliverable": "出片质检报告 / 成品 MP4"
+        }
+      ]
+    },
+    {
+      "id": "post",
+      "name": "后期",
+      "stages": [
+        {
+          "id": "subtitle",
+          "label": "字幕校对",
+          "desc": "只改字不动时间轴，输出校对版 SRT。",
+          "executor": "manual",
+          "deliverable": "校对版 SRT"
+        },
+        {
+          "id": "bgm",
+          "label": "配乐 BGM",
+          "desc": "按配乐手册写入 BGM，输出带 BGM 的可编辑草稿和配乐清单。",
+          "executor": "manual",
+          "deliverable": "配乐清单 / 草稿"
+        },
+        {
+          "id": "video_split",
+          "label": "视频分集",
+          "desc": "叠透明轨、吸镜头边界，输出切点表、分集草稿和交付说明。",
+          "executor": "manual",
+          "deliverable": "分集切点表 / 草稿"
+        },
+        {
+          "id": "highlight",
+          "label": "高光剪辑",
+          "desc": "从成片集做 OCR 索引、剧情选段、气口表和 4–6 分钟高光 MP4。",
+          "executor": "manual",
+          "deliverable": "高光 MP4"
+        },
+        {
+          "id": "cover",
+          "label": "剧名与封面",
+          "desc": "按正式剧名和资产造型出封面，2:3，只出现正式剧名。",
+          "executor": "manual",
+          "deliverable": "剧名封面 / 封面提示词"
+        }
+      ]
+    },
+    {
+      "id": "delivery",
+      "name": "交付",
+      "stages": [
+        {
+          "id": "delivery_pack",
+          "label": "交付包",
+          "desc": "汇总成品 MP4、剪映工程、字幕、配乐、封面和发布说明。",
+          "executor": "manual",
+          "deliverable": "最终交付包"
+        },
+        {
+          "id": "release",
+          "label": "发布物料索引",
+          "desc": "登记剧名、集数、成品路径、封面、发布时间和交付状态。",
+          "executor": "manual",
+          "deliverable": "发布物料索引"
+        }
+      ]
+    }
+  ],
+  "deliverables": [
+    {
+      "id": "split_txt",
+      "label": "分集 TXT",
+      "stage": "split",
+      "kind": "folder"
+    },
+    {
+      "id": "asset_manifest",
+      "label": "资产清单",
+      "stage": "assets",
+      "kind": "folder"
+    },
+    {
+      "id": "asset_images",
+      "label": "资产图 / 资产卡",
+      "stage": "asset_gen",
+      "kind": "manual"
+    },
+    {
+      "id": "previz_pack",
+      "label": "白膜预演包",
+      "stage": "previz",
+      "kind": "manual"
+    },
+    {
+      "id": "storyboard_txt",
+      "label": "分镜 TXT",
+      "stage": "storyboard",
+      "kind": "folder"
+    },
+    {
+      "id": "hanshuang_project",
+      "label": "寒霜分镜工程",
+      "stage": "import_storyboard",
+      "kind": "manual"
+    },
+    {
+      "id": "asset_binding",
+      "label": "资产绑定记录",
+      "stage": "import_assets",
+      "kind": "manual"
+    },
+    {
+      "id": "voice_list",
+      "label": "音色清单",
+      "stage": "voice",
+      "kind": "manual"
+    },
+    {
+      "id": "output_mp4",
+      "label": "成品 MP4",
+      "stage": "output_check",
+      "kind": "manual"
+    },
+    {
+      "id": "subtitle_srt",
+      "label": "校对版 SRT",
+      "stage": "subtitle",
+      "kind": "manual"
+    },
+    {
+      "id": "bgm_list",
+      "label": "配乐清单",
+      "stage": "bgm",
+      "kind": "manual"
+    },
+    {
+      "id": "video_split_table",
+      "label": "分集切点表",
+      "stage": "video_split",
+      "kind": "manual"
+    },
+    {
+      "id": "highlight_mp4",
+      "label": "高光 MP4",
+      "stage": "highlight",
+      "kind": "manual"
+    },
+    {
+      "id": "cover_pack",
+      "label": "剧名封面",
+      "stage": "cover",
+      "kind": "manual"
+    },
+    {
+      "id": "delivery_pack",
+      "label": "最终交付包",
+      "stage": "delivery_pack",
+      "kind": "manual"
+    },
+    {
+      "id": "release_index",
+      "label": "发布物料索引",
+      "stage": "release",
+      "kind": "manual"
+    }
+  ]
+}

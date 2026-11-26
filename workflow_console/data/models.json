@@ -1,0 +1,50 @@
+[
+  {
+    "id": "workbuddy/auto",
+    "name": "自动路由",
+    "vendor": "magpie",
+    "url": "http://127.0.0.1:3425/v1/chat/completions",
+    "apiKey": "magpie",
+    "supportsToolCall": true
+  },
+  {
+    "id": "workbuddy/deepseek-v4.1-flash",
+    "name": "DeepSeek V4.1 Flash",
+    "vendor": "magpie",
+    "url": "http://127.0.0.1:3425/v1/chat/completions",
+    "apiKey": "magpie",
+    "supportsToolCall": true
+  },
+  {
+    "id": "workbuddy/glm-5.3-flash",
+    "name": "GLM-5.3 Flash",
+    "vendor": "magpie",
+    "url": "http://127.0.0.1:3425/v1/chat/completions",
+    "apiKey": "magpie",
+    "supportsToolCall": true
+  },
+  {
+    "id": "group/never-stuck",
+    "name": "多号路由组",
+    "vendor": "magpie",
+    "url": "http://127.0.0.1:3425/v1/chat/completions",
+    "apiKey": "magpie",
+    "supportsToolCall": true
+  },
+  {
+    "id": "deepseek-web/deepseek-chat",
+    "name": "DeepSeek Chat",
+    "vendor": "magpie",
+    "url": "http://127.0.0.1:3425/v1/chat/completions",
+    "apiKey": "magpie",
+    "supportsToolCall": true
+  },
+  {
+    "id": "deepseek-web/deepseek-reasoner",
+    "name": "DeepSeek Reasoner",
+    "vendor": "magpie",
+    "url": "http://127.0.0.1:3425/v1/chat/completions",
+    "apiKey": "magpie",
+    "supportsToolCall": true
+  }
+]

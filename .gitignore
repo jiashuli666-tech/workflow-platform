@@ -1,0 +1,81 @@
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+
+# ===== 构建产物 =====
+build/
+dist/
+*_build/
+workbench_package/
+workbench_package_clean/
+workbench_desktop/payload/
+device_agent_bundle/
+device_client_build/
+*.spec.bak
+
+# ===== 归档 / 快照（历史副本，不入库） =====
+archives/
+workflow生态区/
+*_snapshot_*/
+_ui_backup_*/
+_pathfix_backup/
+
+# ===== 运行数据与日志 =====
+logs/
+*.log
+*.jsonl
+workflow_console/data/threads/
+workflow_console/data/sessions.json
+workflow_console/data/flow_jobs.json
+workflow_console/data/accounts.json
+workflow_console/data/accounts.json.bak
+workflow_console/data/device_agent_token.txt
+workflow_console/data/storyboard_learning_*.json
+_C盘数据/
+exports/
+
+# ===== 二进制 / 模型 / 媒体 =====
+*.exe
+*.dll
+*.zip
+*.7z
+*.bin
+*.onnx
+*.pth
+*.pt
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.ico
+!workbench_desktop/icon.ico
+*.pdf
+*.docx
+
+# ===== 临时 / 备份 =====
+*.bak
+*.bak_*
+$null
+_*.png
+.python-version
+
+# ===== 敏感配置 =====
+cloud.env
+*.env
+!cloud.env.example
+accounts.json
+secrets.json
+
+# ===== 编辑器 / 系统 =====
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
