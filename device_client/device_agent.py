@@ -9,6 +9,7 @@ import json
 import platform
 import sys
 import time
+import urllib.error
 import urllib.request
 
 import device_scan
@@ -20,6 +21,13 @@ def report(server: str, token: str, on_log=None) -> bool:
             on_log(message)
         elif sys.stdout:
             print(message)
+
+    # 没填令牌就别发请求了 —— 服务端只会回一个 403，
+    # 在界面上显示成「HTTP Error 403: Forbidden」，看不出该怎么修。
+    if not str(token or "").strip():
+        log("[提示] 还没有填设备令牌，注册一定失败。"
+            "打开「设置」，把工作台里复制的设备令牌粘进去。")
+        return False
 
     payload = device_scan.scan(force=True)
     device = payload.get("device") or {}
@@ -50,6 +58,20 @@ def report(server: str, token: str, on_log=None) -> bool:
             f"{result.get('ok')} device={device.get('hostname')}"
         )
         return bool(result.get("ok"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 403:
+            log(
+                f"[{time.strftime('%H:%M:%S')}] 注册被拒绝（403）：设备令牌不正确。"
+                "到工作台「设备」页点「复制设备令牌」，粘贴到这里「设置 → 设备令牌」，保存后重试。"
+            )
+        elif exc.code == 401:
+            log(
+                f"[{time.strftime('%H:%M:%S')}] 注册被拒绝（401）：服务端当前要求登录。"
+                "确认服务端已开启设备注册放行，或先用管理员账号登录一次。"
+            )
+        else:
+            log(f"[{time.strftime('%H:%M:%S')}] register failed: {exc}")
+        return False
     except Exception as exc:
         log(f"[{time.strftime('%H:%M:%S')}] register failed: {exc}")
         return False
