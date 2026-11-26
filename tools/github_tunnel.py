@@ -211,26 +211,36 @@ def cmd_test() -> int:
 
 
 def cmd_push(extra_args: list[str]) -> int:
-    ip = find_ip()
-    if not ip:
+    """推送，失败就换一个 IP 重试。单个 IP 时常抖动（Empty reply from server）。"""
+    candidates = []
+    for ip in GITHUB_IPS:
+        if probe(ip) and ip not in candidates:
+            candidates.append(ip)
+    if not candidates:
         print("所有 GitHub IP 都不通，可能是整体网络问题，稍后再试。")
         return 1
-    port = free_port()
-    tunnel = Tunnel(ip, port)
-    tunnel.start()
-    print(f"隧道已起：127.0.0.1:{port} → {ip}:443")
-    try:
-        cmd = ["git", "-c", f"http.proxy=http://127.0.0.1:{port}", "push", *extra_args]
-        print("执行：" + " ".join(cmd))
-        rc = subprocess.call(cmd, cwd=str(ROOT))
+
+    last_rc = 1
+    for attempt, ip in enumerate(candidates[:3], 1):
+        port = free_port()
+        tunnel = Tunnel(ip, port)
+        tunnel.start()
+        print(f"\n第 {attempt} 次尝试：隧道 127.0.0.1:{port} → {ip}:443")
+        try:
+            cmd = ["git", "-c", f"http.proxy=http://127.0.0.1:{port}", "push", *extra_args]
+            rc = subprocess.call(cmd, cwd=str(ROOT))
+        finally:
+            time.sleep(0.3)
+            tunnel.close()
         if rc == 0:
             print("推送成功")
-        else:
-            print(f"推送失败，退出码 {rc}")
-        return rc
-    finally:
-        time.sleep(0.5)
-        tunnel.close()
+            return 0
+        last_rc = rc
+        print(f"  这次没成功（退出码 {rc}），换下一个 IP")
+        time.sleep(2)
+
+    print(f"\n试了 {min(len(candidates), 3)} 个 IP 都没推上去。多半是网络整体不稳，过几分钟再试。")
+    return last_rc
 
 
 def cmd_serve(port: int) -> int:
