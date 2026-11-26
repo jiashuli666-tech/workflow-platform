@@ -10880,31 +10880,21 @@ document.addEventListener("keydown", (event) => {
     }
   }
   if (event.key !== "Escape") return;
-  if (!$("edit-modal").classList.contains("hidden")) closeModal("edit-modal");
-  else if (!$("asset-hanshuang-modal").classList.contains("hidden"))
-    closeModal("asset-hanshuang-modal");
-  else if (!$("asset-history-modal").classList.contains("hidden"))
-    closeModal("asset-history-modal");
-  else if (!$("asset-rerun-modal").classList.contains("hidden"))
-    closeModal("asset-rerun-modal");
-  else if (!$("asset-quick-preview").classList.contains("hidden"))
+  if (!$("asset-quick-preview").classList.contains("hidden")) {
     closeAssetQuickPreview();
-  else if (!$("upload-modal").classList.contains("hidden")) closeModal("upload-modal");
-  else if (!$("style-modal").classList.contains("hidden")) closeModal("style-modal");
-  else if (!$("prompt-library-modal").classList.contains("hidden"))
-    closeModal("prompt-library-modal");
-  else if (!$("subtasks-modal").classList.contains("hidden"))
-    closeModal("subtasks-modal");
-  else if (!$("missing-assets-modal").classList.contains("hidden"))
-    closeModal("missing-assets-modal");
-  else if (!$("storyboard-rerun-modal").classList.contains("hidden"))
-    closeModal("storyboard-rerun-modal");
-  else if (!$("account-modal").classList.contains("hidden"))
-    closeModal("account-modal");
-  else if (!$("login-modal").classList.contains("hidden"))
-    closeModal("login-modal");
-  else if (!$("agent-modal").classList.contains("hidden"))
-    closeModal("agent-modal");
+    return;
+  }
+  // 按 DOM 顺序取最后一个打开的弹窗：它就是视觉上最上面那层。
+  // 原来这里是一串 if/else 硬编码，18 个弹窗只有 13 个在里面，
+  // 资产库、模型 API、撤回、分享、快速修改按 Esc 没反应。
+  const openModals = [...document.querySelectorAll(".modal")].filter(
+    (node) => !node.classList.contains("hidden")
+  );
+  const topModal = openModals[openModals.length - 1];
+  if (topModal && topModal.id) {
+    event.preventDefault();
+    closeModal(topModal.id);
+  }
 });
 
 let dragDepth = 0;
