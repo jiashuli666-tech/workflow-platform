@@ -84,6 +84,7 @@ const state = {
   accountLoginRequired: false,
   accountBusy: false,
   envCheck: null,
+  setupWarning: "",
   executorBusy: null,
   executorResults: {},
   executorBgmAction: "config",
@@ -489,6 +490,17 @@ function accountHeaders(extra = {}) {
   return headers;
 }
 
+// 「对外监听 + 还没设密码」时挂一条顶部横幅。
+// 只在后端给了 setup_warning 时出现；设完密码后下一轮 bootstrap 自然消失。
+function renderSecurityBanner() {
+  const banner = $("security-banner");
+  const text = $("security-banner-text");
+  if (!banner || !text) return;
+  const warning = state.setupWarning || "";
+  text.textContent = warning;
+  banner.classList.toggle("hidden", !warning);
+}
+
 function applyAccountUser(user, session = null) {
   if (!user) return;
   state.account = user;
@@ -554,6 +566,10 @@ async function loadAccount() {
       return false;
     }
     if (!data.ok) throw new Error(data.error || "账号读取失败");
+    // 服务对外监听且所有者还没设密码时，后端会带一条 setup_warning。
+    // 挂在界面上，比只打日志有用 —— 启动脚本把 stdout 直接丢了。
+    state.setupWarning = data.setup_warning || "";
+    renderSecurityBanner();
     if (data.requires_login) {
       state.accountLoginRequired = true;
       showLoginModal(data.owner_hint || {});
@@ -1070,6 +1086,8 @@ async function saveAccountPassword() {
     });
     if (!data.ok) throw new Error(data.error || "密码修改失败");
     applyAccountUser(data.user);
+    state.setupWarning = "";
+    renderSecurityBanner();
     $("account-current-password").value = "";
     $("account-new-password").value = "";
     $("account-confirm-password").value = "";
@@ -10463,6 +10481,9 @@ $("account-save").addEventListener("click", () => {
 });
 $("account-password-save").addEventListener("click", () => {
   void saveAccountPassword();
+});
+$("security-banner-action").addEventListener("click", () => {
+  void openAccountModal();
 });
 $("account-logout").addEventListener("click", () => {
   void logoutAccount();

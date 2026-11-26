@@ -15,7 +15,7 @@
       }
     } catch {}
   </script>
-  <link rel="stylesheet" href="style.css?v=20261127b">
+  <link rel="stylesheet" href="style.css?v=20261127c">
 </head>
 <body>
   <div class="app">
@@ -97,6 +97,12 @@
         </div>
       </div>
     </header>
+
+    <div id="security-banner" class="security-banner hidden" role="status">
+      <span class="security-banner-dot" aria-hidden="true">!</span>
+      <span id="security-banner-text" class="security-banner-text"></span>
+      <button id="security-banner-action" class="security-banner-action" type="button">去设置密码</button>
+    </div>
 
     <main class="layout" id="layout">
       <aside class="sidebar" id="sidebar">
@@ -974,6 +980,6 @@
   <input id="asset-import-input" type="file" accept="image/*" multiple hidden>
 
   <div id="toast" class="toast"></div>
-<script src="app.js?v=20261127b"></script>
+<script src="app.js?v=20261127c"></script>
 </body>
 </html>

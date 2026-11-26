@@ -1462,6 +1462,66 @@ body {
   white-space: pre-wrap;
 }
 
+/* 免密风险横幅：仅当服务对外监听且所有者还没设密码时出现 */
+.security-banner {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+  margin: 0 24px 6px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 38%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.security-banner.hidden {
+  display: none;
+}
+
+.security-banner-dot {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--warn);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.security-banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.security-banner-action {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+@media (max-width: 900px) {
+  .security-banner {
+    margin: 0 6px 4px;
+    padding: 7px 9px;
+    font-size: 10px;
+  }
+}
+
 .background-run-bar {
   display: flex;
   align-items: center;
