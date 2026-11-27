@@ -545,6 +545,62 @@ def remove_member(
         return {"removed": uid, "remaining": len(record["members"])}
 
 
+def add_member_to_projects(
+    project_ids: object,
+    user_id: str,
+    role: str = "editor",
+    actor_id: str = "",
+    actor_role: str = "",
+    added_by: str = "",
+) -> dict:
+    """一次把同一个人加进多部剧。
+
+    老板的实际用法：一个人负责好几部戏，逐部点「邀请」太啰嗦。这里一次传
+    多部剧，逐部落地。**部分成功是允许的**——某部剧 actor 没管理权只跳过
+    那一部，不能因为一部没权限就把其余全部回滚。
+
+    返回 {"added": [pid...], "failed": [{"project_id", "status", "message"}, ...]}
+    其中 added 里也包含「本来就在、角色被更新」的项目（幂等语义与 add_member 一致）。
+    """
+    role_normalized = str(role or "").strip().lower()
+    if role_normalized not in MEMBER_ROLES:
+        raise ValueError("项目成员角色只能是 editor 或 viewer")
+    uid = str(user_id or "").strip()
+    if not uid:
+        raise ValueError("user_id 不能为空")
+    if isinstance(project_ids, str):
+        pids: list[str] = [project_ids]
+    elif isinstance(project_ids, dict):
+        pids = list(project_ids.keys())
+    else:
+        pids = list(project_ids or ())
+
+    added: list[str] = []
+    failed: list[dict] = []
+    seen: set[str] = set()
+    for raw in pids:
+        pid = str(raw or "").strip()
+        if not pid or pid in seen:
+            continue
+        seen.add(pid)
+        try:
+            add_member(
+                pid,
+                uid,
+                role_normalized,
+                actor_id=actor_id,
+                actor_role=actor_role,
+                added_by=added_by,
+            )
+        except ProjectAccessError as exc:
+            failed.append({"project_id": pid, "status": exc.status, "message": exc.message})
+        except ValueError as exc:
+            failed.append({"project_id": pid, "status": 400, "message": str(exc)})
+        else:
+            added.append(pid)
+    return {"added": added, "failed": failed}
+
+
 def project_members(project_id: str) -> list[dict]:
     """返回成员的浅拷贝；owner 不在 members 里，调用方按 owner 字段单独展示。"""
     record = _record(load_store(), project_id)

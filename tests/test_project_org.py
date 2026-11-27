@@ -357,5 +357,59 @@ class UnknownRoleFailClosedTest(ProjectOrgTestBase):
         project_org.create_project(pid, OWNER)
 
 
+class AddMemberToProjectsTest(ProjectOrgTestBase):
+    """一次邀请一个人进多部剧（老板的实际用法：一个人负责好几部戏）。"""
+
+    def test_adds_to_several_projects_at_once(self) -> None:
+        self.seed_legacy("p_a", "p_b", "p_c")
+        res = project_org.add_member_to_projects(["p_a", "p_b", "p_c"], EDITOR, "editor", OWNER, "owner")
+        self.assertEqual(res["added"], ["p_a", "p_b", "p_c"])
+        self.assertEqual(res["failed"], [])
+        for pid in ("p_a", "p_b", "p_c"):
+            self.assertEqual(project_org.role_in_project(EDITOR, pid, "editor"), "editor")
+            self.assertEqual(len(project_org.project_members(pid)), 1)
+
+    def test_partial_success_when_one_project_not_manageable(self) -> None:
+        # p_other 的 owner 不是老板，actor 又没有全局权限 → 只有那一部失败
+        project_org.create_project("p_mine", OWNER)
+        project_org.create_project("p_other", STRANGER)
+        res = project_org.add_member_to_projects(
+            ["p_mine", "p_other", "p_missing"], VIEWER, "viewer", OWNER, "editor"
+        )
+        self.assertEqual(res["added"], ["p_mine"])
+        failed_ids = [f["project_id"] for f in res["failed"]]
+        self.assertEqual(failed_ids, ["p_other", "p_missing"])
+        self.assertEqual(res["failed"][0]["status"], project_org.STATUS_FORBIDDEN)
+        self.assertEqual(res["failed"][1]["status"], project_org.STATUS_NOT_FOUND)
+        members = project_org.project_members("p_mine")
+        self.assertEqual([(m["user_id"], m["role"], m["added_by"]) for m in members], [(VIEWER, "viewer", OWNER)])
+
+    def test_global_owner_can_batch_add_anywhere(self) -> None:
+        project_org.create_project("p_mine", OWNER)
+        project_org.create_project("p_other", STRANGER)
+        res = project_org.add_member_to_projects(["p_mine", "p_other"], VIEWER, "viewer", OWNER, "owner")
+        self.assertEqual(res["failed"], [])
+        self.assertEqual(res["added"], ["p_mine", "p_other"])
+
+    def test_whitelist_and_owner_guard_still_apply(self) -> None:
+        self.seed_legacy("p_a")
+        before = Path(project_org.PROJECT_MEMBERS_FILE).read_bytes()
+        with self.assertRaises(ValueError):
+            project_org.add_member_to_projects(["p_a"], EDITOR, "admin", OWNER, "owner")
+        self.assertEqual(Path(project_org.PROJECT_MEMBERS_FILE).read_bytes(), before)
+        # 目标是项目 owner 时那一部失败，不写成员
+        res = project_org.add_member_to_projects(["p_a"], OWNER, "editor", OWNER, "owner")
+        self.assertEqual(res["added"], [])
+        self.assertEqual(res["failed"][0]["status"], 400)
+        self.assertEqual(project_org.project_members("p_a"), [])
+
+    def test_idempotent_rerun_keeps_single_member(self) -> None:
+        self.seed_legacy("p_a", "p_b")
+        project_org.add_member_to_projects(["p_a", "p_b"], EDITOR, "editor", OWNER, "owner")
+        project_org.add_member_to_projects(["p_a", "p_b"], EDITOR, "editor", OWNER, "owner")
+        self.assertEqual(len(project_org.project_members("p_a")), 1)
+        self.assertEqual(len(project_org.project_members("p_b")), 1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
