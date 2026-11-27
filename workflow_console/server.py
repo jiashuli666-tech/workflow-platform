@@ -859,6 +859,47 @@ class Handler(SimpleHTTPRequestHandler):
                 items.append(summary)
             self.send_json({"items": items})
             return
+        if parsed.path == "/api/project/members":
+            pid = (parse_qs(parsed.query).get("pid") or [""])[0].strip()
+            if not pid:
+                self.send_json({"ok": False, "error": "缺少项目"}, 400)
+                return
+            if not self.check_any_access(pid):
+                return
+            # 在线状态从 accounts 的 presence 取，projects 不管这块
+            team = accounts.list_team(self.session_token(parsed))
+            presence = {
+                str(item.get("id") or item.get("user_id") or ""): item
+                for item in (team.get("members") or [])
+            }
+            owner_id = project_org.project_owner(pid)
+            members = []
+            for item in project_org.project_members(pid):
+                uid = str(item.get("user_id") or "")
+                live = presence.get(uid) or {}
+                members.append(
+                    {
+                        "user_id": uid,
+                        "role": item.get("role") or "",
+                        "display_name": live.get("display_name")
+                        or item.get("display_name")
+                        or uid,
+                        "avatar_color": live.get("avatar_color") or "",
+                        "online": bool(live.get("online")),
+                        "activity": str(live.get("activity") or ""),
+                        "is_owner": uid == owner_id,
+                    }
+                )
+            self.send_json(
+                {
+                    "ok": True,
+                    "project_id": pid,
+                    "owner": owner_id,
+                    "visibility": project_org.visibility_of(pid),
+                    "members": members,
+                }
+            )
+            return
         if parsed.path == "/api/projects/thread":
             query = parse_qs(parsed.query)
             project_id = (query.get("id") or [""])[0]
@@ -1856,6 +1897,85 @@ class Handler(SimpleHTTPRequestHandler):
                 )
             except Exception as exc:
                 logger.exception("pipeline manual failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/project/visibility":
+            try:
+                payload = self.read_json_body()
+                pid = str(payload.get("project_id") or "").strip()
+                visibility = str(payload.get("visibility") or "").strip()
+                if not pid:
+                    raise ValueError("缺少项目")
+                actor = self.actor()
+                result = project_org.set_visibility(
+                    project_id=pid,
+                    visibility=visibility,
+                    actor_id=actor.get("user_id", ""),
+                    actor_role=actor.get("role", ""),
+                )
+                self.send_json({"ok": True, **(result or {})})
+            except project_org.ProjectAccessError as exc:
+                self.send_json(
+                    {"ok": False, "error": getattr(exc, "message", "无权限")},
+                    int(getattr(exc, "status", 404) or 404),
+                )
+            except ValueError as exc:
+                self.send_json({"ok": False, "error": str(exc)}, 400)
+            except Exception as exc:
+                logger.exception("project visibility failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/project/members/role":
+            try:
+                payload = self.read_json_body()
+                pid = str(payload.get("project_id") or "").strip()
+                uid = str(payload.get("user_id") or "").strip()
+                role = str(payload.get("role") or "").strip()
+                actor = self.actor()
+                result = project_org.set_member_role(
+                    project_id=pid,
+                    user_id=uid,
+                    role=role,
+                    actor_id=actor.get("user_id", ""),
+                    actor_role=actor.get("role", ""),
+                )
+                self.send_json({"ok": True, **(result or {})})
+            except project_org.ProjectAccessError as exc:
+                self.send_json(
+                    {"ok": False, "error": getattr(exc, "message", "无权限")},
+                    int(getattr(exc, "status", 404) or 404),
+                )
+            except ValueError as exc:
+                self.send_json({"ok": False, "error": str(exc)}, 400)
+            except Exception as exc:
+                logger.exception("project set role failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if parsed.path == "/api/project/members/remove":
+            try:
+                payload = self.read_json_body()
+                pid = str(payload.get("project_id") or "").strip()
+                uid = str(payload.get("user_id") or "").strip()
+                actor = self.actor()
+                result = project_org.remove_member(
+                    project_id=pid,
+                    user_id=uid,
+                    actor_id=actor.get("user_id", ""),
+                    actor_role=actor.get("role", ""),
+                )
+                self.send_json({"ok": True, **(result or {})})
+            except project_org.ProjectAccessError as exc:
+                self.send_json(
+                    {"ok": False, "error": getattr(exc, "message", "无权限")},
+                    int(getattr(exc, "status", 404) or 404),
+                )
+            except ValueError as exc:
+                self.send_json({"ok": False, "error": str(exc)}, 400)
+            except Exception as exc:
+                logger.exception("project remove member failed")
                 self.send_json({"ok": False, "error": str(exc)}, 500)
             return
 

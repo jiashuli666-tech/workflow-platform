@@ -232,8 +232,14 @@ class RealServerTest(unittest.TestCase):
 
     def test_route_count_matches_known(self) -> None:
         uniq = {r["path"] for r in self.routes}
-        self.assertEqual(len(self.routes), 145, "路由总数变了，重新核对文档里的数字")
-        self.assertEqual(len(uniq), 143, "去重后路由数变了")
+        # 145 -> 149：2026-11-27 16:40 加了 4 个项目级路由
+        #   GET  /api/project/members
+        #   POST /api/project/visibility
+        #   POST /api/project/members/role
+        #   POST /api/project/members/remove
+        # 这个数字变了就说明接口增删了，要回来确认新接口有没有过闸。
+        self.assertEqual(len(self.routes), 149, "路由总数变了，重新核对文档里的数字")
+        self.assertEqual(len(uniq), 147, "去重后路由数变了")
 
     def test_gate_worklist_size(self) -> None:
         # 86 而不是 87：第一版固定看 14 行，把 `/api/projects`、`/api/pipeline/runs`
@@ -241,9 +247,11 @@ class RealServerTest(unittest.TestCase):
         # 同时漏掉了 `/api/pipeline/manual/executor`（它自己就有 payload.get("id")，
         # 但紧接着是 previz_batch/start，14 行窗口没覆盖到）。
         # 改成「截到下一个路由为止」后：误报 2 个去掉、漏网 1 个抓到，净 86。
+        # 86 -> 89：上面那 4 个项目级路由里，3 个带 project_id 需要过闸
+        # （members 是 GET + query 的 pid，不走 id，所以没算进来）。
         needs = {r["path"] for r in self.routes
                  if r["id"] in (G.ID_RUN, G.ID_PROJECT) and not G.is_global(r["path"])}
-        self.assertEqual(len(needs), 86, "需要过闸的接口数变了")
+        self.assertEqual(len(needs), 89, "需要过闸的接口数变了")
 
     def test_executor_route_is_gated(self) -> None:
         """/api/pipeline/manual/executor 是执行器入口，必须带 run_id 过闸。
