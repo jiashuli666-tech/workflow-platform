@@ -20,18 +20,46 @@ sandbox 副本，被改的是生产文件。
 """
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
 TESTS_DIR = Path(__file__).resolve().parent
 SELF = Path(__file__).name
 
-# 只要出现这些，就说明这个测试在读写账号/会话存储。
-# 故意用不带括号的子串：`saver = accounts._save_store` 这种先取函数再调用的写法
-# 也必须被扫到，带上括号反而会漏。
-TOUCHES_STORE = ("_save_store", "_save_sessions", "ACCOUNTS_FILE", "SESSIONS_FILE")
-# 必须至少出现其中一个（把路径指向临时目录），否则视为危险
-REDIRECT_MARKS = ("accounts.ACCOUNTS_FILE = ", "accounts.SESSIONS_FILE = ")
+# 只要出现这些，就说明这个测试会**写**账号/会话/项目存储。
+# 用不受括号约束的子串：`saver = accounts._save_store` 这种先取函数再调用的写法
+# 也必须扫到，带上括号反而会漏。
+# 注意别把常量名（PROJECTS_FILE）直接放进来：test_config_paths.py 会**只读地
+# 检查**这些路径解析对不对，那不是写存储，不该要求它重定向。
+TOUCHES_STORE = ("_save_store", "_save_sessions", "create_project", "save_projects")
+# 必须至少出现其中一个（把路径指向临时目录），否则视为危险。
+# 每加一份新的存储文件，这里和 TOUCHES_STORE 都要跟着加，否则新测试
+# 会在"没被检查"的状态下跑——test_project_org.py 就是这么漏进来的。
+REDIRECT_MARKS = (
+    "accounts.ACCOUNTS_FILE = ",
+    "accounts.SESSIONS_FILE = ",
+    "projects.PROJECTS_FILE = ",
+    "project_org.PROJECT_MEMBERS_FILE = ",
+)
+
+# 「改了 config 却没改使用方」= 无效重定向。
+# config 的常量在模块导入时就绑到了使用方模块（accounts/projects/...），
+# 之后再给 config.X 赋值对它毫无影响。2026-11-27 API 的第一版测试就这么写了：
+# 守卫看到"有重定向标记"就放行，实际生产 projects.json 被追加了两个测试项目。
+_STORAGE_CONSTS = ("PROJECTS_FILE", "ACCOUNTS_FILE", "SESSIONS_FILE")
+
+
+def ineffective_redirects(source: str) -> list[str]:
+    """列出「只改了 config、没改使用方模块」的常量名。"""
+    bad: list[str] = []
+    for const in _STORAGE_CONSTS:
+        if not re.search(rf"^\s*config\.{const}\s*=", source, re.M):
+            continue
+        # 必须有非 config 前缀的模块级赋值，才算真的重定向了
+        if not re.search(rf"^\s*(?!config\.)[A-Za-z_]\w*\.{const}\s*=", source, re.M):
+            bad.append(const)
+    return bad
 
 
 def missing_redirect(source: str) -> bool:
@@ -89,6 +117,41 @@ class DataIsolationGuardTest(unittest.TestCase):
             [],
             "这些测试用了账号存储却没重定向 ACCOUNTS_FILE，"
             "直接跑会写坏生产账号: " + ", ".join(offenders),
+        )
+
+    def test_rule_catches_config_only_redirect(self) -> None:
+        """只给 config 赋值、没改使用方模块的，属于无效重定向，必须报。
+
+        API 第一版测试就是这么写的（`config.PROJECTS_FILE = 沙盒路径`），
+        守卫看到"有重定向标记"直接放行，结果生产 projects.json 被追加了
+        两个测试项目——测试全绿，谁也没发现。
+        """
+        bad = "import config\nconfig.PROJECTS_FILE = tmp\nprojects.create_project('x', 'y')\n"
+        self.assertEqual(ineffective_redirects(bad), ["PROJECTS_FILE"])
+
+    def test_rule_accepts_redirect_on_consumer_module(self) -> None:
+        """同时改了使用方模块的，不算无效（config 那行多余但无害）。"""
+        good = (
+            "config.PROJECTS_FILE = tmp\n"
+            "projects.PROJECTS_FILE = tmp\n"
+            "projects.create_project('x', 'y')\n"
+        )
+        self.assertEqual(ineffective_redirects(good), [])
+
+    def test_no_ineffective_redirect_in_tests(self) -> None:
+        """全量扫一遍：现有测试里不许留无效重定向。"""
+        offenders: list[str] = []
+        for path in sorted(TESTS_DIR.glob("test_*.py")):
+            if path.name == SELF:
+                continue
+            source = path.read_text(encoding="utf-8")
+            for const in ineffective_redirects(source):
+                offenders.append(f"{path.name}:{const}")
+        self.assertEqual(
+            offenders,
+            [],
+            "这些测试只改了 config 的常量、没改使用方模块，重定向不会生效: "
+            + ", ".join(offenders),
         )
 
     def test_guard_can_see_current_layout(self) -> None:
