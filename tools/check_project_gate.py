@@ -149,6 +149,51 @@ def is_global(path: str) -> bool:
     return any(path.startswith(p) for p in GLOBAL_DOMAINS)
 
 
+def check_project_cards() -> list[str]:
+    """项目卡数据健康：paths 为空会让统计数成「当前目录」。
+
+    不 import projects（避免把 config 的路径副作用带进来），直接读 JSON。
+    只报问题，不改数据——数据修复是 projects.py 主人的事。
+    """
+    import json
+
+    card_file = ROOT / "workflow_console" / "projects.json"
+    if not card_file.is_file():
+        return []
+    try:
+        cards = json.loads(card_file.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return [f"projects.json 读不了：{exc}"]
+    if not isinstance(cards, list):
+        return ["projects.json 不是列表"]
+
+    problems = []
+    for card in cards:
+        if not isinstance(card, dict):
+            continue
+        name = card.get("name") or card.get("id") or "(无名)"
+        paths = card.get("paths") or {}
+        filled = {
+            key: str(value)
+            for key, value in paths.items()
+            if value and Path(str(value)).is_dir()
+        }
+        if not filled:
+            problems.append(
+                f"{name}：paths 里没有一个有效目录 → 统计会数成当前目录（假数字）"
+            )
+            continue
+        # 有路径但缺关键的几项：不算错，提醒一下
+        missing = [
+            key
+            for key in ("script_dir", "asset_dir", "storyboard_dir")
+            if key not in filled
+        ]
+        if missing:
+            problems.append(f"{name}：缺 {', '.join(missing)}（统计会是 0）")
+    return problems
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--list", action="store_true", help="打印全部路由分类")
@@ -213,6 +258,16 @@ def main() -> int:
             filtered = bool(re.search(r"for_\(|visible_projects|actor|filter", body))
             mark = "已过滤" if filtered else "!! 未过滤（会吐出全部项目）"
             print(f"   L{route['line']:<6} {route['path']:<24} {mark}")
+        print()
+
+    # 第三类：项目卡自己的数据健康。项目卡 paths 为空时，
+    # project_summary 里的 Path("") 会等于当前目录，数出「当前目录的文件数」，
+    # 老板看到四个一模一样的假数字（2026-11-27 反建项目卡时真发生过）。
+    card_problems = check_project_cards()
+    if card_problems:
+        print(f"!! 项目卡数据有问题（{len(card_problems)} 个）：")
+        for line in card_problems:
+            print(f"   {line}")
         print()
 
     if not prefixes:
