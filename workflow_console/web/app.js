@@ -754,6 +754,8 @@ async function openAccountModal() {
   $("account-modal").classList.remove("hidden");
   void loadDeviceScan();
   void loadEnvCheck();
+  // owner/admin 才有这一区；普通成员接口返回 ok:false，界面自动留空
+  void loadTeam();
 }
 
 function deviceStatusMeta(item) {
@@ -994,6 +996,157 @@ async function loadEnvCheck() {
     return false;
   } finally {
     if (button) button.disabled = false;
+  }
+}
+
+// ===== 项目成员与协同（账号面板）=====
+// 后端现成：/api/team/summary（成员+在线+活动）、/api/team/invite、
+// /api/team/members/role、/api/team/members/remove。这里只做展示和操作。
+
+function teamMemberRow(member, canManage, meId) {
+  const onlineDot = `<span class="team-dot ${member.online ? "on" : "off"}"></span>`;
+  const status = member.online
+    ? escapeHtml(member.activity || "在线")
+    : `最后在线 ${escapeHtml(member.last_seen_at || "-")}`;
+  const self = member.user_id === meId;
+  const controls = canManage && !self
+    ? `<select data-team-role="${escapeHtml(member.user_id)}" aria-label="修改角色">
+        ${["editor", "viewer", "admin"]
+          .map(
+            (role) =>
+              `<option value="${role}"${member.role === role ? " selected" : ""}>${
+                { editor: "编辑", viewer: "只读", admin: "管理员" }[role]
+              }</option>`
+          )
+          .join("")}
+      </select>
+      <button class="mini-btn" type="button" data-team-remove="${escapeHtml(
+        member.user_id
+      )}">移除</button>`
+    : self
+      ? `<span class="team-self">我</span>`
+      : "";
+  return `<div class="team-member${member.online ? " online" : ""}">
+    <span class="team-avatar" style="background:${escapeHtml(member.avatar_color || "#72867a")}">${escapeHtml(member.initials || "成")}</span>
+    <span class="team-main">
+      <b>${escapeHtml(member.display_name)}</b>
+      <small>${onlineDot}${status}</small>
+    </span>
+    <span class="team-role">${escapeHtml(member.role_label || "")}</span>
+    ${controls}
+  </div>`;
+}
+
+function teamInviteRow(invite) {
+  const remaining = Number(invite.remaining_uses || 0);
+  return `<div class="team-invite-row">
+    <code>${escapeHtml(invite.code)}</code>
+    <span class="team-invite-meta">${escapeHtml(invite.role_label)} · 剩 ${remaining}/${invite.max_uses} 次 · ${escapeHtml(invite.expires_at || "")}</span>
+  </div>`;
+}
+
+function renderTeam(data) {
+  const summary = $("team-summary");
+  const list = $("team-members");
+  const invites = $("team-invite-list");
+  if (!summary || !list) return;
+  const canManage = Boolean(data.can_manage);
+  const members = Array.isArray(data.members) ? data.members : [];
+  summary.textContent = `${data.team_name || "工作台"} · ${members.length} 名成员 · ${data.online_count || 0} 人在线`;
+  list.innerHTML = members
+    .map((member) => teamMemberRow(member, canManage, data.me?.user_id || data.me?.id || ""))
+    .join("");
+  if (invites) {
+    const items = canManage && Array.isArray(data.invites) ? data.invites.filter((item) => Number(item.remaining_uses) > 0) : [];
+    invites.innerHTML = items.length
+      ? items.map(teamInviteRow).join("")
+      : "";
+  }
+}
+
+async function loadTeam() {
+  const summary = $("team-summary");
+  const list = $("team-members");
+  const button = $("team-refresh");
+  if (!summary || !list) return false;
+  if (button) button.disabled = true;
+  try {
+    const data = await apiJson("/api/team/summary");
+    if (!data.ok) throw new Error(data.error || "读取失败");
+    renderTeam(data);
+    return true;
+  } catch (error) {
+    summary.textContent = `成员读取失败：${error.message}`;
+    list.innerHTML = "";
+    return false;
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function createTeamInvite() {
+  const status = $("team-invite-status");
+  const button = $("team-invite-create");
+  const role = $("team-invite-role")?.value || "editor";
+  const hours = Number($("team-invite-hours")?.value) || 72;
+  const uses = Number($("team-invite-uses")?.value) || 1;
+  if (status) status.textContent = "生成中…";
+  if (button) button.disabled = true;
+  try {
+    const data = await apiJson("/api/team/invite", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role, expires_hours: hours, max_uses: uses }),
+    });
+    if (!data.ok) throw new Error(data.error || "生成失败");
+    const invite = data.invite || {};
+    $("team-invite-result").innerHTML = `<code>${escapeHtml(invite.code || "")}</code>`;
+    try {
+      await navigator.clipboard.writeText(invite.code || "");
+      toast(`邀请码 ${invite.code} 已生成并复制`);
+    } catch {
+      toast(`邀请码已生成：${invite.code}`);
+    }
+    if (status) status.textContent = "";
+    void loadTeam();
+    return true;
+  } catch (error) {
+    if (status) status.textContent = error.message;
+    return false;
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function changeTeamRole(userId, role) {
+  try {
+    const data = await apiJson("/api/team/members/role", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user_id: userId, role }),
+    });
+    if (!data.ok) throw new Error(data.error || "修改失败");
+    toast("权限已更新");
+    void loadTeam();
+  } catch (error) {
+    toast(`修改失败：${error.message}`);
+    void loadTeam();
+  }
+}
+
+async function removeTeamMember(userId) {
+  if (!window.confirm("移除后该成员无法再登录这个工作台，确定吗？")) return;
+  try {
+    const data = await apiJson("/api/team/members/remove", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user_id: userId }),
+    });
+    if (!data.ok) throw new Error(data.error || "移除失败");
+    toast("成员已移除");
+    void loadTeam();
+  } catch (error) {
+    toast(`移除失败：${error.message}`);
   }
 }
 
@@ -10517,6 +10670,20 @@ $("env-check-refresh").addEventListener("click", () => {
 });
 $("env-check-copy").addEventListener("click", () => {
   void copyEnvCheck();
+});
+$("team-refresh").addEventListener("click", () => {
+  void loadTeam();
+});
+$("team-invite-create").addEventListener("click", () => {
+  void createTeamInvite();
+});
+$("team-members").addEventListener("change", (event) => {
+  const select = event.target.closest("[data-team-role]");
+  if (select) void changeTeamRole(select.dataset.teamRole, select.value);
+});
+$("team-members").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-team-remove]");
+  if (button) void removeTeamMember(button.dataset.teamRemove);
 });
 $("device-list").addEventListener("click", (event) => {
   const target = event.target.closest("[data-device-open]");

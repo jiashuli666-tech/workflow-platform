@@ -1538,6 +1538,175 @@ body {
   }
 }
 
+/* ===== 项目成员与协同 ===== */
+.team-summary {
+  margin-top: 2px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.team-members {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.team-member {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  font-size: 9px;
+}
+
+.team-member.online {
+  border-color: color-mix(in srgb, var(--ok) 30%, var(--line));
+}
+
+.team-avatar {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.team-main {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.team-main b {
+  color: var(--text);
+  font-size: 10px;
+}
+
+.team-main small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--soft);
+}
+
+.team-dot.on {
+  background: var(--ok);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--ok) 55%, transparent);
+}
+
+.team-role {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 70%, var(--bg));
+  color: var(--muted);
+  font-size: 8px;
+}
+
+.team-member select {
+  flex: 0 0 auto;
+  max-width: 92px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 8px;
+}
+
+.team-self {
+  flex: 0 0 auto;
+  color: var(--soft);
+  font-size: 8px;
+}
+
+.team-sub {
+  margin-top: 10px;
+}
+
+.team-invite-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.team-invite-result {
+  margin-top: 8px;
+}
+
+.team-invite-result:empty {
+  display: none;
+}
+
+.team-invite-result code,
+.team-invite-row code {
+  flex: 0 0 auto;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: Consolas, "Cascadia Code", monospace;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.team-invite-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.team-invite-list:empty {
+  display: none;
+}
+
+.team-invite-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  font-size: 8px;
+}
+
+.team-invite-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .background-run-bar {
   display: flex;
   align-items: center;
