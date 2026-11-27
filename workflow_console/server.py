@@ -835,6 +835,25 @@ class Handler(SimpleHTTPRequestHandler):
             pass
         self._body_drained = True
 
+    def handle_one_request(self) -> None:
+        """每个请求进来先清掉「上一个请求」留下的实例状态。
+
+        BaseHTTPRequestHandler 在 keep-alive 连接上**复用同一个 handler 实例**，
+        `_payload` / `_body_drained` / `_actor` 都是挂在 self 上的，不重置就会串到
+        下一个请求：第二个 POST 拿到第一个请求缓存的 body（自己的请求体反而没人读，
+        残留下来粘坏下一个请求），`_actor` 还会把上一个请求的登录身份带过来。
+
+        2026-11-28 线上实测就是这个形状：presence 心跳读了 body 之后，
+        `POST /api/agent/models/check` 拿到的还是心跳的 payload（没有 id），
+        它的 `{"id":"workbuddy/auto"}` 没人读，紧接着
+        `GET /api/agent/models/manage` 变成 501，前端模型列表就空了。
+        隔离实例上两条 POST + 一条 GET 稳定复现 501。
+        """
+        self._payload = None
+        self._body_drained = False
+        self._actor = None
+        super().handle_one_request()
+
     def do_GET(self) -> None:
         parsed = normalize_api_path(urlparse(self.path))
         if not self.require_cloud_auth(parsed):

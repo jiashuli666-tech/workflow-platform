@@ -256,6 +256,41 @@ class KeepAliveAfterUnhandledPostTest(_ServerFixture):
 
         self.assert_health_ok(second, payload)
 
+    def test_second_post_reads_its_own_body(self) -> None:
+        """同一连接上连发两个 POST，第二个必须读自己的 body，不能吃第一个的缓存。
+
+        2026-11-28 线上事故的形状：presence 心跳先读走 body，第二个 POST
+        （/api/agent/models/check）从 `self._payload` 拿到的是心跳的 payload，
+        自己的 `{"id":...}` 一个字节没读，残留下来把下一个
+        `GET /api/agent/models/manage` 变成 501——前端模型列表因此变空。
+
+        根因是 BaseHTTPRequestHandler 在 keep-alive 连接上复用同一个 handler
+        实例，而 `_payload` / `_body_drained` 挂在 self 上从不重置。
+        修法见 server.Handler.handle_one_request。
+
+        断言只看「第三个请求还能不能正常拿到 200」：把每个请求的清状态去掉，
+        这条会以 501 `Unsupported method ('{"project_id":"B"...}GET')` 变红。
+        """
+        first_body = b'{"project_id":"A","activity":"first"}'
+        second_body = b'{"project_id":"B","activity":"second"}'
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            for body in (first_body, second_body):
+                sock.sendall(
+                    b"POST /api/team/presence HTTP/1.1\r\n"
+                    b"Host: 127.0.0.1:%d\r\n"
+                    b"Content-Type: application/json\r\n"
+                    b"Content-Length: %d\r\n\r\n" % (self.port, len(body))
+                    + body
+                )
+                status, _ = read_response(sock)
+                self.assertIn(
+                    "200", status, f"presence 心跳应当 200，实际 {status}"
+                )
+
+            third, payload = self.get_health(sock)
+
+        self.assert_health_ok(third, payload)
+
 
 if __name__ == "__main__":
     unittest.main()
