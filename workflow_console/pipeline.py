@@ -36,6 +36,7 @@ import executors
 import hanshuang_import
 import internal_flow
 import model_registry
+import skill_bridge
 import world_style
 import zizi
 
@@ -1117,6 +1118,20 @@ def _chat_model_plan(state: dict, text: str, model_id: str) -> tuple[list[dict],
         "「场景先过/道具先过」= approve_group；"
         "「人物终审」而未说通过时只打开人物资产。"
     )
+    # 本机装了技能库时才把技能动作告诉模型；同事的包没有库，这里什么都不加，
+    # 规划器自然只用上面那 12 个内置动作（不报错，只是少这个能力）。
+    skills = skill_bridge.list_skills()
+    if skills:
+        catalog = "；".join(
+            f"{item['name']}={item['description']}" for item in skills
+        )
+        system += (
+            "另外本机装了这些技能，用户要「体检/检查/审一下/修复建议」这类事时，"
+            '可以用：{"type":"skill","name":"<技能名>","episode":"03"}。'
+            "name 只能填下面列出的名字，不许填路径或命令；"
+            "episode 从用户话里取（「第三集」=03），用户没说就留空由系统按当前集算。"
+            f"可用技能：{catalog}"
+        )
     user = f"【当前状态】\n{_chat_context(state)}\n\n【用户指令】\n{text}"
     try:
         raw = _magpie_text(
@@ -1149,9 +1164,13 @@ def _chat_model_plan(state: dict, text: str, model_id: str) -> tuple[list[dict],
         "rollback",
         "change_style",
         "open_recovery",
+        "skill",
     }
     for item in data.get("actions") or []:
         if not isinstance(item, dict) or item.get("type") not in allowed:
+            continue
+        if item["type"] == "skill" and item.get("name") not in skill_bridge.REGISTRY:
+            # 白名单之外的名字直接丢，交给后面的问答分支
             continue
         if item["type"] in {"run_stage", "confirm_stage"} and item.get("stage") not in STAGE_LABELS:
             continue
@@ -1226,7 +1245,59 @@ def _chat_action_label(action: dict) -> str:
         return f"切换风格为{STYLE_DIRS.get(action.get('style'), action.get('style'))}"
     if kind == "open_recovery":
         return "打开撤回面板"
+    if kind == "skill":
+        spec = skill_bridge.REGISTRY.get(str(action.get("name") or "")) or {}
+        return f"运行技能「{spec.get('title') or action.get('name') or '未命名'}」"
     return "执行操作"
+
+
+def _run_skill_action(state: dict, action: dict) -> dict:
+    """执行一个白名单技能。
+
+    模型只允许给「技能名 + 集号」；分镜、资产清单的路径全部在这里从 state 推导，
+    模型的输出里出现任何路径字段都会被忽略——否则聊天框就成了任意读文件的入口。
+    """
+    name = str(action.get("name") or "")
+    if name not in skill_bridge.REGISTRY:
+        return {"ok": False, "error": "未授权的技能", "state": state}
+    episodes = _episode_numbers(state)
+    raw_ep = str(action.get("episode") or state.get("selected_episode") or "").strip()
+    try:
+        episode = int(raw_ep) if raw_ep else (episodes[0] if episodes else 0)
+    except ValueError:
+        episode = 0
+    if not episode:
+        return {"ok": False, "error": "没识别出是第几集，请说「第几集」", "state": state}
+    if episodes and episode not in episodes:
+        return {
+            "ok": False,
+            "error": f"第 {episode} 集不在当前剧本范围（{episodes[0]}-{episodes[-1]}）",
+            "state": state,
+        }
+    result = skill_bridge.run_skill(
+        name,
+        storyboard=_storyboard_file(state, episode),
+        assets=Path(state["paths"]["asset_manifest_dir"]) / "资产清单.json",
+        episode=episode,
+    )
+    if not result.get("ok"):
+        return {
+            "ok": False,
+            "error": result.get("error")
+            or (result.get("stderr_tail") or "")[-300:]
+            or "技能执行失败",
+            "state": state,
+        }
+    title = skill_bridge.REGISTRY[name]["title"]
+    parts = [f"{title}（第 {episode:02d} 集）：{result.get('summary') or '已完成'}"]
+    reports = result.get("report_files") or []
+    if reports:
+        parts.append("报告：" + "、".join(reports))
+    changed = result.get("business_dir_changed") or []
+    if changed:
+        # 红线第 7 条：不自动删，列出来让人看见
+        parts.append("⚠ 业务目录出现变化（请人工确认）：" + "；".join(changed))
+    return {"ok": True, "state": state, "summary": "；".join(parts), "ui_actions": []}
 
 
 def _execute_chat_action(
@@ -1325,6 +1396,8 @@ def _execute_chat_action(
             }
         )
         result = {"ok": True, "state": state}
+    elif kind == "skill":
+        return _run_skill_action(state, action)
     else:
         return {"ok": False, "error": "不支持的动作", "state": state}
     fresh = result.get("state") or _load(run_id) or state
@@ -1493,7 +1566,16 @@ def chat(run_id: str, message: str, model: str | None = None) -> dict:
         state.pop("chat_pending_action", None)
         _save(state)
 
-    actions, ui_actions = _chat_deterministic_plan(state, text)
+    # 技能类请求先不交给确定性规则：「分镜体检」里的「分镜」会被规则当成
+    # 「跑分镜工序」，直接开跑是要跑很久的重活。这类话交给模型规划器，
+    # 它能看到技能清单、也能选内置动作。
+    skill_first = skill_bridge.available() and any(
+        word in text for word in ("体检", "检查", "审一下", "修复建议")
+    )
+    if skill_first:
+        actions, ui_actions = [], []
+    else:
+        actions, ui_actions = _chat_deterministic_plan(state, text)
     model_reply = ""
     if (
         not actions
