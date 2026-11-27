@@ -46,6 +46,11 @@ RUNTIME_DIR = "data"
 RUNTIME_KEEP = {"models.json"}
 # 这些文件在不同目标上本来就不一样，同步时保留目标版本
 TARGET_SPECIFIC = {"config.json"}
+# 运行期数据：源码里是开发机/生产机的真实内容，安装包里必须是空库。
+# 2026-11-27 点点要求「别人装上是空的、没有我的剧」——projects.json 属于账号数据之外的
+# 生产内容，之前没被 sync 拦住，打出来的包里能直接看到 7 个真实项目和 D 盘路径。
+# 这里统一按「空数组」写入安装源，且不参与源码/payload 漂移比对。
+RUNTIME_DATA_FILES = {"projects.json"}
 
 LOCAL_MODULES_HINT = "顶层 import 里找不到对应 .py 文件"
 
@@ -170,7 +175,7 @@ def cmd_check(allow_dirty: bool = False) -> int:
             if skip_rel(r):
                 continue
             q = PAYLOAD / r
-            if r.name in TARGET_SPECIFIC:
+            if r.name in TARGET_SPECIFIC or r.name in RUNTIME_DATA_FILES:
                 continue
             if not q.exists():
                 drift.append(f"payload 缺文件: {r}")
@@ -779,7 +784,7 @@ def cmd_sync() -> int:
         if p.is_dir() or "__pycache__" in p.parts:
             continue
         r = p.relative_to(SRC)
-        if skip_rel(r) or r.name in TARGET_SPECIFIC:
+        if skip_rel(r) or r.name in TARGET_SPECIFIC or r.name in RUNTIME_DATA_FILES:
             continue
         q = PAYLOAD / r
         q.parent.mkdir(parents=True, exist_ok=True)
@@ -794,6 +799,24 @@ def cmd_sync() -> int:
         if p.is_file() and ignored(p.name):
             p.unlink()
             removed += 1
+
+    # 安装源的项目卡一律是空库：别人装上是干净的工作台，看不到开发机的真实剧目。
+    # 只写空数组、不删文件——程序启动时如果没有 projects.json 也能跑，但留着空文件
+    # 语义更明确，也方便用户第一次建项目时直接落盘。
+    target_projects = PAYLOAD / "projects.json"
+    target_projects.parent.mkdir(parents=True, exist_ok=True)
+    empty_bank = "[]\n"
+    try:
+        current = (
+            target_projects.read_text(encoding="utf-8")
+            if target_projects.is_file()
+            else ""
+        )
+    except Exception:
+        current = ""
+    if current != empty_bank:
+        target_projects.write_text(empty_bank, encoding="utf-8")
+        updated += 1
 
     # 清掉源码里已经不存在的文件。只删垃圾是不够的：源码删掉某个模块或脚本后，
     # payload 里那份会一直留着，跟着打进安装包——装出来的东西跟源码对不上，
