@@ -232,7 +232,7 @@ def main() -> int:
             "for n in names:\n"
             "    p = getattr(capabilities, n, None)\n"
             "    out[n] = str(p) if p else ''\n"
-            "print('RESULT:' + json.dumps(out, ensure_ascii=False))\n",
+            "print('RESULT:' + json.dumps(out))\n",
             encoding="utf-8",
         )
         pres = subprocess.run(

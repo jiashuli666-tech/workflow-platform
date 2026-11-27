@@ -22,6 +22,7 @@ import config
 import documents
 import actions
 import model_registry
+import prompt_paths
 
 
 BASE = config.BASE
@@ -60,54 +61,17 @@ EPISODE_SAMPLE = config.SAMPLES["episode"]
 ASSET_SAMPLE = config.SAMPLES["asset_json"]
 DRAMA_SAMPLE = config.SAMPLES["drama"]
 
-PROMPT_3D_ASSET = (
-    MANJU
-    / "00_流程文档"
-    / "01_提示词"
-    / "3D漫"
-    / "资产提取"
-    / "3D漫资产提取_V16.3_四栏服装结构版.txt"
-)
-PROMPT_REAL_ASSET = (
-    MANJU
-    / "00_流程文档"
-    / "01_提示词"
-    / "仿真人"
-    / "资产提取"
-    / "仿真人资产提取_V16.5-R_真人写实版.txt"
-)
-PROMPT_3D_STORYBOARD = (
-    MANJU
-    / "00_流程文档"
-    / "01_提示词"
-    / "3D漫"
-    / "分镜"
-    / "3D漫剧分镜脚本_v2.12_预演锚定版.txt"
-)
-PROMPT_REAL_STORYBOARD = (
-    MANJU
-    / "00_流程文档"
-    / "01_提示词"
-    / "仿真人"
-    / "分镜"
-    / "竖屏仿真人分镜_v6.4_时序绑定版.txt"
-)
-PROMPT_3D_STORYBOARD_REPAIR = (
-    MANJU
-    / "00_流程文档"
-    / "01_提示词"
-    / "3D漫"
-    / "分镜"
-    / "3D漫分镜_质检定向修复_v1.0.txt"
-)
-PROMPT_REAL_STORYBOARD_REPAIR = (
-    MANJU
-    / "00_流程文档"
-    / "01_提示词"
-    / "仿真人"
-    / "分镜"
-    / "仿真人分镜_质检定向修复_v1.0.txt"
-)
+# 提资产 / 分镜用的 6 份提示词。
+# 原来这里是直接拼 MANJU / "00_流程文档" / "01_提示词" / ...，也就是只认
+# 开发机的外部目录——安装包里一份都不带，同事点「提资产」直接 FileNotFoundError。
+# 现在统一走 prompt_paths：仓库内 prompts/ 那份优先（随安装包走），
+# 外部目录只作开发机兜底。换版本 = 换 prompts/ 下的文件 + 更新 manifest.json。
+PROMPT_3D_ASSET = prompt_paths.resolve("PROMPT_3D_ASSET")
+PROMPT_REAL_ASSET = prompt_paths.resolve("PROMPT_REAL_ASSET")
+PROMPT_3D_STORYBOARD = prompt_paths.resolve("PROMPT_3D_STORYBOARD")
+PROMPT_REAL_STORYBOARD = prompt_paths.resolve("PROMPT_REAL_STORYBOARD")
+PROMPT_3D_STORYBOARD_REPAIR = prompt_paths.resolve("PROMPT_3D_STORYBOARD_REPAIR")
+PROMPT_REAL_STORYBOARD_REPAIR = prompt_paths.resolve("PROMPT_REAL_STORYBOARD_REPAIR")
 
 CAPABILITIES = [
     {

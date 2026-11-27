@@ -272,6 +272,17 @@ def cmd_check(allow_dirty: bool = False) -> int:
             print(f"    {line}")
         fail += len(secrets_found)
 
+    print("\n[16] 提示词包（提资产 / 分镜的 6 份，manifest 与文件必须一致）")
+    drift_block, drift_notes = check_prompt_package()
+    if not drift_block:
+        print("    OK")
+    else:
+        for line in drift_block:
+            print(f"    {line}")
+        fail += len(drift_block)
+    for line in drift_notes:
+        print(f"    {line}")
+
     print(f"\n=== 共 {fail} 个阻塞项 ===")
     return 1 if fail else 0
 
@@ -604,6 +615,73 @@ def check_desktop_shortcuts() -> list[str]:
     except Exception:
         # 没装 pywin32、或者读不到桌面，跳过这项，别把体检搞挂
         return []
+
+
+def check_prompt_package() -> tuple[list[str], list[str]]:
+    """提资产 / 分镜的 6 份提示词：manifest 与包内文件必须一致。
+
+    为什么要有这条
+    --------------
+    这 6 份提示词原来是「只存在开发机外部目录」，安装包里一份都没有，
+    同事装上点「提资产」直接 FileNotFoundError。现在改成仓库内
+    `workflow_console/prompts/` 随包发布，manifest.json 记着来源、字节数、
+    sha256 前 16 位。
+
+    两个要防的：
+    1. 换了文件忘了改 manifest（或者反过来）→ 阻塞，包里的东西和记录对不上
+    2. 只在开发机外部副本上改、没同步进仓库 → 只提醒不阻塞。
+       这条最容易发生，也最阴：老板这台变聪明了，同事那台还是旧的。
+    """
+    prompts_dir = SRC / "prompts"
+    manifest = prompts_dir / "manifest.json"
+    if not manifest.is_file():
+        return ["workflow_console/prompts/manifest.json 不存在：提示词包没随仓库走"], []
+
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return [f"manifest.json 读不出来：{exc}"], []
+
+    items = data.get("prompts") or []
+    if not items:
+        return ["manifest.json 里没有 prompts 条目"], []
+
+    blocking: list[str] = []
+    notes: list[str] = []
+    for item in items:
+        key = str(item.get("key") or "?")
+        rel_path = str(item.get("file") or "")
+        bundled = prompts_dir / rel_path
+        if not rel_path or not bundled.is_file():
+            blocking.append(f"{key}: 包内文件缺失 prompts/{rel_path}")
+            continue
+        raw = bundled.read_bytes()
+        want_size = item.get("bytes")
+        want_sha = str(item.get("sha256") or "")
+        got_sha = hashlib.sha256(raw).hexdigest()[:16]
+        if want_size is not None and int(want_size) != len(raw):
+            blocking.append(
+                f"{key}: 字节数对不上（manifest {want_size} / 实际 {len(raw)}）"
+                "——换文件后要更新 manifest.json"
+            )
+        elif want_sha and want_sha != got_sha:
+            blocking.append(
+                f"{key}: sha256 对不上（manifest {want_sha} / 实际 {got_sha}）"
+                "——换文件后要更新 manifest.json"
+            )
+        # 开发机外部副本是否更新过（只提醒）
+        src_root = data.get("source_root")
+        if src_root and rel_path:
+            external = Path(src_root) / rel_path
+            try:
+                if external.is_file() and external.read_bytes() != raw:
+                    notes.append(
+                        f"提醒：外部副本与包内不一致（{key}）——"
+                        "如果刚改的是 manju_workspace 那份，记得同步进 prompts/ 并更新 manifest"
+                    )
+            except OSError:
+                pass
+    return blocking, notes
 
 
 def check_payload_secrets() -> list[str]:
