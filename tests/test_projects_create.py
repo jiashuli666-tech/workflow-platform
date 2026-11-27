@@ -24,16 +24,19 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "workflow_console"))
 
 import config  # noqa: E402
+import project_org  # noqa: E402
 import projects  # noqa: E402
 
-# 数据隔离：必须重定向 projects 模块自己的 PROJECTS_FILE（模块导入时已绑定），
-# 只改 config.PROJECTS_FILE 无效 —— 那正是本文件第一版踩过的坑：
+# 数据隔离：必须重定向使用方模块自己的变量（模块导入时已绑定）。
+# 只改 config.* 无效 —— 那正是本文件第一版踩过的坑：
 # 测试全绿，生产 projects.json 被追加了两个测试项目。
+# 两个文件都要重定向：projects.PROJECTS_FILE 和 project_org.PROJECT_MEMBERS_FILE。
 _SANDBOX = Path(tempfile.mkdtemp(prefix="proj_test_"))
 _SANDBOX_FILE = _SANDBOX / "projects.json"
 shutil.copy(REPO_ROOT / "workflow_console" / "projects.json", _SANDBOX_FILE)
 config.PROJECTS_FILE = _SANDBOX_FILE
 projects.PROJECTS_FILE = _SANDBOX_FILE
+project_org.PROJECT_MEMBERS_FILE = _SANDBOX / "project_members.json"
 
 
 class CreateProjectTest(unittest.TestCase):
@@ -78,6 +81,65 @@ class CreateProjectTest(unittest.TestCase):
         # 现有 5 个项目仍在，get_project 行为不变
         self.assertIsNotNone(projects.get_project("beibi"))
         self.assertIsNone(projects.get_project("不存在"))
+
+
+class AccessBridgeTest(unittest.TestCase):
+    """load_projects_for / get_project_for / summary_for（M1 桥接）。"""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.r_team = projects.create_project(
+            "桥接剧T", "x", owner_id="u_boss", visibility="team"
+        )
+        cls.r_priv = projects.create_project(
+            "桥接剧P", "x", owner_id="u_boss", visibility="private"
+        )
+        cls.pid_priv = cls.r_priv["project"]["id"]
+        project_org.add_member(
+            cls.pid_priv, "u_view", "viewer", actor_id="u_boss", actor_role="owner"
+        )
+        project_org.add_member(
+            cls.pid_priv, "u_edit", "editor", actor_id="u_boss", actor_role="owner"
+        )
+
+    def test_create_registers_access(self) -> None:
+        self.assertTrue(self.r_team.get("access_registered"))
+        self.assertTrue(self.r_priv.get("access_registered"))
+
+    def test_visibility_filtering(self) -> None:
+        ids = {p["id"] for p in projects.load_projects_for("u_outsider", "editor")}
+        self.assertIn(self.r_team["project"]["id"], ids)  # team 谁都能看
+        self.assertNotIn(self.pid_priv, ids)              # private 非成员看不见
+
+    def test_owner_sees_own_private(self) -> None:
+        ids = {p["id"] for p in projects.load_projects_for("u_boss", "editor")}
+        self.assertIn(self.pid_priv, ids)
+
+    def test_global_owner_ceiling(self) -> None:
+        ids = {p["id"] for p in projects.load_projects_for("u_anyone", "owner")}
+        self.assertTrue(ids >= {self.r_team["project"]["id"], self.pid_priv})
+
+    def test_get_project_for_semantics(self) -> None:
+        # 非成员 → ProjectAccessError 404（项目不存在）
+        with self.assertRaises(project_org.ProjectAccessError) as ctx:
+            projects.get_project_for("u_outsider", "editor", self.pid_priv)
+        self.assertEqual(ctx.exception.status, 404)
+        # viewer 要写 → 403
+        with self.assertRaises(project_org.ProjectAccessError) as ctx:
+            projects.get_project_for("u_view", "viewer", self.pid_priv, write=True)
+        self.assertEqual(ctx.exception.status, 403)
+        # editor 读 → 通过且带角色
+        got = projects.get_project_for("u_edit", "editor", self.pid_priv)
+        self.assertIsNotNone(got)
+        self.assertEqual(got["_my_role"], "editor")
+
+    def test_summary_for_fields(self) -> None:
+        project = projects.get_project(self.pid_priv)
+        s = projects.summary_for(project, "u_edit", "editor")
+        self.assertEqual(s["my_role"], "editor")
+        self.assertEqual(s["visibility"], "private")
+        self.assertEqual(s["owner"], "u_boss")
+        self.assertEqual({m["user_id"] for m in s["members"]}, {"u_view", "u_edit"})
 
 
 if __name__ == "__main__":

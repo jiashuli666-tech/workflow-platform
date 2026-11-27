@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 import config
+import project_org
 
 
 BASE = config.BASE
@@ -115,7 +116,64 @@ def create_project(
     }
     items.append(project)
     save_projects(items)
-    return {"ok": True, "project": project}
+    # 登记进权限体系（豆包指定的接入点）：运行时以 project_org 为准，
+    # projects.json 里的 owner_id/visibility 只作显示。
+    try:
+        project_org.sync_from_project(project["id"], owner_id=owner_id, visibility=visibility)
+    except Exception:
+        # 权限登记失败不能让建卡半途而废（卡已落盘）；留痕让 server 层能报出来
+        return {"ok": True, "project": project, "access_registered": False}
+    return {"ok": True, "project": project, "access_registered": True}
+
+
+# --------------------------------------------------------------------------
+# 按人可见（协同改造 M1 桥接）：权限判定全部走 project_org，本文件不做权限逻辑
+# --------------------------------------------------------------------------
+
+def load_projects_for(user_id: str, global_role: str = "") -> list[dict]:
+    """只返回这个人可见的项目，顺序与清单一致。
+
+    server 层给用户看项目列表时必须用这个，不能用 load_projects()
+    （那是给 pipeline 内部全量读取用的）。
+    """
+    items = load_projects()
+    visible = set(
+        project_org.visible_projects(
+            user_id, global_role, [str(item.get("id") or "") for item in items]
+        )
+    )
+    return [item for item in items if str(item.get("id") or "") in visible]
+
+
+def get_project_for(
+    user_id: str,
+    global_role: str,
+    project_id: str,
+    write: bool = False,
+) -> dict | None:
+    """带权限的项目读取。
+
+    通过 → 返回项目 dict（附带 _my_role 供 summary/enrich 使用）
+    没权限（404 语义）→ None，调用方按「项目不存在」响应
+    是成员但角色不够（403 语义）→ 抛 ProjectAccessError，调用方原样转 JSON
+    """
+    role = project_org.require(user_id, project_id, global_role, write=write)
+    project = get_project(project_id)
+    if project is None:
+        return None
+    return {**project, "_my_role": role}
+
+
+def summary_for(project: dict, user_id: str, global_role: str = "") -> dict:
+    """project_summary + 协同字段（ChatGPT 前端契约：my_role/owner/members）。"""
+    pid = str(project.get("id") or "")
+    summary = project_summary(project)
+    summary["visibility"] = project_org.visibility_of(pid)
+    summary["my_role"] = project_org.role_in_project(user_id, pid, global_role)
+    summary["owner"] = project_org.project_owner(pid) or str(project.get("owner_id") or "")
+    # 成员名单给 id/role/added_at；在线状态由 server 层拿 presence 实时补
+    summary["members"] = project_org.project_members(pid)
+    return summary
 
 
 def _count_files(path: Path) -> int:
