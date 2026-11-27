@@ -39,6 +39,7 @@ if str(CONSOLE) not in sys.path:
     sys.path.insert(0, str(CONSOLE))
 
 import accounts  # noqa: E402
+import direct_invites  # noqa: E402
 import project_org  # noqa: E402
 import projects as projects_module  # noqa: E402
 
@@ -273,6 +274,20 @@ class DirectInviteTest(unittest.TestCase):
         self.assertEqual(pending[0]["project_title"], "剧A")
         self.assertEqual(pending[0]["from_name"], "点点")
         self.assertEqual(accounts.pending_direct_invites("u_boss"), [])
+
+    def test_project_pending_query_for_avatar_wall(self) -> None:
+        """头像墙要的「这部剧里等谁回复」，刷新后也不能丢。"""
+        r = accounts.create_direct_invite(OWNER_TOKEN, "proj_a", "u_lucky", "viewer")
+        self.assertTrue(r["ok"], r)
+        rows = direct_invites.project_pending_invites("proj_a")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["user_id"], "u_lucky")
+        self.assertEqual(rows[0]["invite_id"], r["invite"]["invite_id"])
+        self.assertEqual(direct_invites.project_pending_invites("proj_b"), [])
+        self.assertEqual(direct_invites.project_pending_invites(""), [])
+        # 回复后不再出现在待回复列表里
+        accounts.answer_direct_invite(LUCKY_TOKEN, r["invite"]["invite_id"], True)
+        self.assertEqual(direct_invites.project_pending_invites("proj_a"), [])
 
     def test_accept_writes_membership(self) -> None:
         r = accounts.create_direct_invite(OWNER_TOKEN, "proj_a", "u_lucky", "viewer")
