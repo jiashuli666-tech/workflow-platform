@@ -311,5 +311,51 @@ class ActivityFilterTest(ProjectOrgTestBase):
         self.assertEqual(project_org.filter_events_by_project(events, "", mapping), [])
 
 
+class UnknownRoleFailClosedTest(ProjectOrgTestBase):
+    """认不出的全局角色必须失败关闭。
+
+    现实来源：2026-11-27 实测发现，调用方若把 role 传进 pid 槽
+    （require(uid, "editor", project_id) 这种错位），模块会走到
+    「pid 没有记录 → 按团队兜底」而给出 viewer —— 于是只读放行。
+    角色认不出时必须判 none，而不是靠「未知当 viewer」兜底。
+    """
+
+    def test_misordered_arguments_cannot_read(self) -> None:
+        self.assert_private("p_secret")
+        # 正确调用：陌生人读私密项目 → none
+        self.assertEqual(project_org.role_in_project(STRANGER, "p_secret", "editor"), "none")
+        # 错位调用：role 塞进 pid 槽、pid 塞进 role 槽 → 仍然必须是 none
+        self.assertEqual(project_org.role_in_project(STRANGER, "editor", "p_secret"), "none")
+
+    def test_unknown_role_denied_on_legacy_team_project(self) -> None:
+        self.seed_legacy("p_legacy")
+        # 老项目本来就按团队兜底，但「角色认不出」这条要先拦下来
+        self.assertEqual(project_org.role_in_project(EDITOR, "p_legacy", "editor"), "editor")
+        self.assertEqual(project_org.role_in_project(EDITOR, "p_legacy", "superuser"), "none")
+        self.assertEqual(project_org.role_in_project(EDITOR, "p_legacy", "p_legacy"), "none")
+
+    def test_unknown_role_require_raises_404(self) -> None:
+        self.seed_legacy("p_legacy")
+        with self.assertRaises(project_org.ProjectAccessError) as ctx:
+            project_org.require(EDITOR, "p_legacy", "editor_typo", write=True)
+        self.assertEqual(ctx.exception.status, project_org.STATUS_NOT_FOUND)
+
+    def test_unknown_role_sees_no_projects(self) -> None:
+        self.seed_legacy("p_a", "p_b")
+        self.assertEqual(project_org.visible_projects(EDITOR, "editor", ["p_a", "p_b"]), ["p_a", "p_b"])
+        self.assertEqual(project_org.visible_projects(EDITOR, "editor_typo", ["p_a", "p_b"]), [])
+
+    def test_empty_role_keeps_legacy_behaviour(self) -> None:
+        # 空角色是「还没取到角色」的历史路径，保持原语义（团队兜底 + 按只读封顶），不能被这条守护误伤
+        self.seed_legacy("p_legacy")
+        self.assertEqual(project_org.role_in_project(EDITOR, "p_legacy", ""), "viewer")
+        self.assert_private("p_secret")
+        self.assertEqual(project_org.role_in_project(EDITOR, "p_secret", ""), "none")
+
+    # ---- helpers ---------------------------------------------------------
+    def assert_private(self, pid: str) -> None:
+        project_org.create_project(pid, OWNER)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

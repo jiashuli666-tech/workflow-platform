@@ -44,6 +44,9 @@ PROJECT_ROLES = ("owner", "editor", "viewer")
 MEMBER_ROLES = ("editor", "viewer")
 # 全局角色里隐式拥有所有项目的两种
 GLOBAL_PRIVILEGED_ROLES = frozenset({"owner", "admin"})
+# 认得的全局角色全集。传进来不在这四个里的（错位传参、拼错、上游没解析出角色）
+# 一律按失败关闭处理，不能靠「未知当 viewer」兜底——viewer 是能读的。
+KNOWN_GLOBAL_ROLES = frozenset({"owner", "admin", "editor", "viewer"})
 VISIBILITIES = ("private", "team")
 
 _RANK = {"none": 0, "viewer": 1, "editor": 2, "owner": 3}
@@ -194,6 +197,10 @@ def role_in_project(user_id: str, project_id: str, global_role: str = "") -> str
     if not pid:
         return "none"
     global_role = str(global_role or "").strip().lower()
+    if global_role and global_role not in KNOWN_GLOBAL_ROLES:
+        # 失败关闭：认不出的角色不放行。这里兜住的是「把 role 传进了 pid 槽」
+        # 这类错位——否则会走进下面的「无记录按团队兜底」而变成放行。
+        return "none"
     if global_role in GLOBAL_PRIVILEGED_ROLES:
         return "owner"
     record = _record(load_store(), pid)
@@ -250,7 +257,11 @@ def visible_projects(
         candidates = list(project_ids or ())
     # 全局 owner/admin 不逐个判定，避免 O(n) 次读盘之外的语义偏差
     store = load_store()
-    privileged = str(global_role or "").strip().lower() in GLOBAL_PRIVILEGED_ROLES
+    role_text = str(global_role or "").strip().lower()
+    if role_text and role_text not in KNOWN_GLOBAL_ROLES:
+        # 与 role_in_project 同口径失败关闭：认不出的角色一个项目也不给看
+        return []
+    privileged = role_text in GLOBAL_PRIVILEGED_ROLES
     result: list[str] = []
     for raw in candidates:
         pid = str(raw or "").strip()
