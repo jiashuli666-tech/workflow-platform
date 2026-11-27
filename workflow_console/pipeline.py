@@ -601,6 +601,9 @@ def list_runs(limit: int = 60) -> list[dict]:
         items.append(
             {
                 "id": data.get("id"),
+                # 项目级协同：前端靠它把 run 映射到项目卡，才能拿到 my_role/members。
+                # 迁移前的 run 没有这个字段，返回空串（前端按「未关联」处理）。
+                "project_id": data.get("project_id") or "",
                 "drama": data.get("drama"),
                 "style": data.get("style"),
                 "style_dir": data.get("style_dir"),
