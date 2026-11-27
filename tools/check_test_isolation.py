@@ -75,6 +75,19 @@ def hanshuang_running() -> bool:
         return False
 
 
+def service_listening(port: int = 8898) -> bool:
+    """工作台服务在不在跑。跑着的时候 flow_jobs.json 谁都能改，不能算测试的账。"""
+    import socket
+
+    for host in ("127.0.0.1", "::1"):
+        try:
+            with socket.create_connection((host, port), timeout=0.5):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def external_snapshot() -> dict[str, tuple[int, int]]:
     """只记 mtime + 大小：170MB 的库每次跑测试都全量哈希太慢，也读不准。"""
     out: dict[str, tuple[int, int]] = {}
@@ -145,6 +158,19 @@ def main() -> int:
         if before.get(name, ("", b""))[0] != after.get(name, ("", b""))[0]
     ]
 
+    # flow_jobs.json 是 FlowCoordinator 的任务日志，**运行中的服务也在写它**：
+    # 任何人（包括同事）对 8898 发起的工序请求都会往里追加一条。
+    # 2026-11-27 11:45 真踩过：我在跑发版 2b 的同时，别人在对线上服务跑端到端，
+    # journal 里多了一条 run_id 叫「端到端测试剧」的记录——不是测试写的，
+    # 但闸门把它当成「测试改了生产数据」，并且**自动还原**了。
+    # 那个还原动作比不改更糟：服务内存里还有这条任务，它下一次 _persist 又写回来，
+    # 两边的状态就此分叉。
+    # 所以：服务在监听时，这个文件的变化一律只提醒、不还原、不判失败。
+    unattributed: list[str] = []
+    if service_listening():
+        unattributed = [n for n in changed if n == "flow_jobs.json"]
+        changed = [n for n in changed if n not in unattributed]
+
     ext_after = external_snapshot()
     ext_changed = [
         path for path in set(ext_before) | set(ext_after)
@@ -165,6 +191,15 @@ def main() -> int:
                 "   请从 workflow_console/data/../_备份/寒霜 里挑最近一份手工恢复。"
             )
             return 1
+
+    if unattributed:
+        print("\n提醒：跑测试期间 8898 服务在运行，下面这些文件被改过，但无法归因：")
+        for name in unattributed:
+            print(f"   {name}")
+        print(
+            "   这个文件是运行中的服务自己在写的（任何人触发的工序都会追加一条），\n"
+            "   所以不还原、不判失败。要严格核对请先停服务再跑。"
+        )
 
     if not changed:
         print("\n隔离检查：生产数据没被动过 OK")
