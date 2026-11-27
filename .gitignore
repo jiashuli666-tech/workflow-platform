@@ -34,6 +34,7 @@ workflow_console/data/flow_jobs.json
 workflow_console/data/accounts.json
 workflow_console/data/accounts.json.bak
 workflow_console/data/device_agent_token.txt
+workflow_console/data/local_trust.key
 workflow_console/data/storyboard_learning_*.json
 # 程序运行时会自动改写的状态文件（含本机主机名、内网 IP、学习样本）
 workflow_console/data/devices.json
