@@ -41,6 +41,7 @@ JUNK_SUFFIXES = (".pyc", ".bak", ".tmp", ".log")
 # 只保留在源码、不进安装包的大件
 IGNORE_DIRS = {"__pycache__", "_ui_backup_20261121_161431"}
 IGNORE_GLOBS = ("_*.png", "_*.jpg", "_probe_login.html")
+IGNORE_GLOBS = (*IGNORE_GLOBS, "_tmp_*")
 # data/ 是运行期状态（账号、设备、任务），不能从开发机覆盖到安装目录
 RUNTIME_DIR = "data"
 RUNTIME_KEEP = {"models.json"}
