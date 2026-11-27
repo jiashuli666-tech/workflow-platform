@@ -42,8 +42,35 @@ MANJU = path("manju")
 JIANYING = path("jianying")
 HIGHLIGHT = path("highlight")
 DEEPSEEK = path("deepseek")
-HANSHUANG_DB = path("hanshuang_db")
-HANSHUANG_APP = path("hanshuang_app")
+# 寒霜沙箱物理闸门
+# ----------------
+# WORKFLOW_SANDBOX=1 时（隔离实例、单元测试、CI），寒霜库与寒霜应用路径
+# 被替换成一个**故意不存在**的占位目录。任何读取或写入都会立刻失败，
+# 从物理上排除「测试误写生产寒霜库」的可能 —— 不依赖任何人记得。
+#
+# 背景：hanshuang_import.py 直连本地 SQLite，写库前三道闸（进程检查 /
+# dry-run 默认 / apply + plan_token）都防的是「业务流程上的误操作」，
+# 防不了「测试环境拿到真实路径」。账号数据出过一次这样的事故，
+# 寒霜库 170MB、不可再生，代价更大，必须物理隔离。
+#
+# 沙箱模式下自检会显示寒霜库「不存在」，属预期行为，不是故障。
+_SANDBOX_MODE = os.environ.get("WORKFLOW_SANDBOX", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+if _SANDBOX_MODE:
+    _SANDBOX_PLACEHOLDER = Path(os.environ.get(
+        "WORKFLOW_SANDBOX_PLACEHOLDER",
+        str(Path(os.environ.get("TEMP", os.environ.get("TMP", "/tmp")))
+            / "workflow_sandbox_disabled"),
+    ))
+    HANSHUANG_DB = _SANDBOX_PLACEHOLDER / "hanshuangai.db"
+    HANSHUANG_APP = _SANDBOX_PLACEHOLDER / "寒霜AI.exe"
+else:
+    HANSHUANG_DB = path("hanshuang_db")
+    HANSHUANG_APP = path("hanshuang_app")
 JIANYING_DRAFTS = path("jianying_drafts")
 
 HOST = os.environ.get("WORKFLOW_HOST", CONFIG["server"]["host"])
