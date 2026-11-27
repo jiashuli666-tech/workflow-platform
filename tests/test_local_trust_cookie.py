@@ -170,6 +170,28 @@ class LocalTrustCookieTest(unittest.TestCase):
         self.assertFalse(accounts.local_trust_allowed("192.168.1.20"))
         self.assertFalse(accounts.local_trust_allowed("loopback-untrusted:127.0.0.1"))
 
+    def test_bootstrap_with_trusted_user_creates_session(self) -> None:
+        """已设密码的 owner，靠验证过的本机 cookie 也能免密建会话。"""
+        _write_store(["usr_owner_sandbox"])
+        result = accounts.bootstrap(trusted_user_id="usr_owner_sandbox")
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["requires_login"])
+        self.assertTrue(result.get("local_trust"))
+        self.assertTrue((result.get("session") or {}).get("token"))
+        self.assertEqual(result["user"]["id"], "usr_owner_sandbox")
+
+    def test_bootstrap_without_trust_still_requires_login(self) -> None:
+        _write_store(["usr_owner_sandbox"])
+        result = accounts.bootstrap()
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["requires_login"])
+
+    def test_bootstrap_with_unknown_trusted_user_requires_login(self) -> None:
+        _write_store(["usr_owner_sandbox"])
+        result = accounts.bootstrap(trusted_user_id="usr_deleted_sandbox")
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["requires_login"])
+
 
 if __name__ == "__main__":
     unittest.main()

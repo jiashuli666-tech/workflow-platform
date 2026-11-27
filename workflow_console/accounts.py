@@ -810,7 +810,14 @@ def bootstrap(
     token: str = "",
     allow_auto_login: bool = True,
     device: dict | None = None,
+    trusted_user_id: str = "",
 ) -> dict:
+    """解析登录态。
+
+    `trusted_user_id` 只应由服务端在本机信任 cookie **验签通过且来源是纯回环**
+    之后传入（见 `verify_local_trust_cookie` / `local_trust_allowed`）。
+    已设密码的用户靠它免密建会话；不传时行为与原来完全一致。
+    """
     with _LOCK:
         store = _load_store()
         _prune_sessions()
@@ -823,6 +830,18 @@ def bootstrap(
                 "session": session,
                 "requires_login": False,
             }
+        if trusted_user_id:
+            trusted_user = _find_user(store, trusted_user_id)
+            if trusted_user:
+                session = _new_session(trusted_user, store, device)
+                return {
+                    "ok": True,
+                    "user": _public_user(trusted_user, phone_full=True),
+                    "session": session,
+                    "requires_login": False,
+                    "auto_login": True,
+                    "local_trust": True,
+                }
         if not owner.get("password_hash"):
             if not allow_auto_login:
                 return {
