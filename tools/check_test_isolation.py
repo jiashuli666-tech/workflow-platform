@@ -75,6 +75,49 @@ def hanshuang_running() -> bool:
         return False
 
 
+def external_writer_running() -> list[str]:
+    """除寒霜 AI 本体外，还有没有别的进程正在往寒霜库写。
+
+    2026-11-27 13:36 真踩过：magpie 的 `hanshuang-asset-import` skill 正在对
+    生产库跑 `--apply --overwrite`（project 512 退婚），wal 一直在增长。
+    隔离检查把它当成「测试写坏了生产数据」，直接把发版挡下来了——
+    可测试一个字节都没碰。这跟 flow_jobs.json 那条是同一个道理：
+    **有已知的外部写入者时，不能把文件变化归因给测试。**
+
+    只认寒霜AI.exe 不够：真正落库的常常是导入脚本（import_asset.py 之类）。
+    这里按命令行关键词找，找到就返回命令行摘要，供人核对是谁在写。
+    """
+    if sys.platform != "win32":
+        return []
+    script = (
+        "$ErrorActionPreference='SilentlyContinue';"
+        "Get-CimInstance Win32_Process | "
+        "Where-Object { $_.CommandLine -and "
+        "($_.CommandLine -match 'import_asset|hanshuang_import|hanshuang-asset|寒霜') } | "
+        "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }"
+    )
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=40,
+        )
+        lines = []
+        for line in (out.stdout or "").splitlines():
+            line = line.strip()
+            if not line or "\t" not in line:
+                continue
+            pid, _, cmd = line.partition("\t")
+            # 排除「查询进程」本身：它们只是命令行里带了关键词，并不写库
+            # （本脚本自己的 powershell 子进程、以及别人在跑的同类查询）
+            if "check_test_isolation" in cmd or "Get-CimInstance" in cmd:
+                continue
+            lines.append(f"{pid}  {cmd[:180]}")
+        return lines
+    except Exception:
+        return []
+
+
 def service_listening(port: int = 8898) -> bool:
     """工作台服务在不在跑。跑着的时候 flow_jobs.json 谁都能改，不能算测试的账。"""
     import socket
@@ -135,9 +178,14 @@ def main() -> int:
 
     ext_before = external_snapshot()
     ext_was_running = hanshuang_running()
+    ext_writers = external_writer_running()
     if ext_before:
         state = "运行中（库文件本来就会变，只提醒）" if ext_was_running else "未运行"
         print(f"同时盯着寒霜生产库 {len(ext_before)} 个文件（寒霜{state}）")
+    if ext_writers:
+        print(f"检测到 {len(ext_writers)} 个外部进程正在写寒霜库：")
+        for line in ext_writers[:3]:
+            print(f"   {line}")
 
     test_ok = True
     if run_tests:
@@ -180,13 +228,19 @@ def main() -> int:
         print("\n!! 跑测试期间寒霜生产库变了：")
         for path in ext_changed:
             print(f"   {path}")
+        ext_after_writers = external_writer_running()
         if ext_was_running or hanshuang_running():
             print(
                 "   寒霜当时在运行，无法归因到测试；请人工核对这几条是否只是寒霜自己的写入。"
             )
+        elif ext_writers or ext_after_writers:
+            print(
+                "   有外部进程在写寒霜库（上面列的那些），无法归因到测试——不判失败。\n"
+                "   要严格核对，先等那些进程跑完，再单独跑一次隔离检查。"
+            )
         else:
             print(
-                "   寒霜没在运行，所以是测试/脚本写进去的。\n"
+                "   寒霜没在运行，也没有外部写入者，所以是测试/脚本写进去的。\n"
                 "   **故意不自动还原**：170MB 的 sqlite 库直接覆盖会连 -wal 一起搞坏，\n"
                 "   请从 workflow_console/data/../_备份/寒霜 里挑最近一份手工恢复。"
             )
