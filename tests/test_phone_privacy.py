@@ -37,7 +37,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONSOLE = REPO_ROOT / "workflow_console"
 
-PHONE = "13696661492"
+PHONE = "13800138000"
 
 PROBE = r"""
 import json, os, pathlib
@@ -156,8 +156,8 @@ def run_probe(scenario: str) -> dict:
 class PhoneMaskTest(unittest.TestCase):
     def test_mask_keeps_head_and_tail(self) -> None:
         data = run_probe("mask")
-        # 13696661492 -> 头 3 位 + 4 个星 + 尾 4 位
-        self.assertEqual(data["masked"], "136****1492", data)
+        # 13800138000 -> 头 3 位 + 4 个星 + 尾 4 位
+        self.assertEqual(data["masked"], "138****8000", data)
         self.assertEqual(data["empty"], "")
 
     def test_mask_tolerates_short_values(self) -> None:
