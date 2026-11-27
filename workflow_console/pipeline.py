@@ -43,7 +43,22 @@ import zizi
 RUNS_ROOT = config.WORKSPACE / "_inbox" / "pipelines"
 MANJU = config.MANJU
 BLUEPRINT_FILE = config.BASE / "workflow_blueprint.json"
-TOOLS = MANJU / "00_流程文档" / "02_规范与手册" / "tools"
+# 流水线工具脚本随仓库走（tools/pipeline/），不再依赖 MANJU 下那份外部副本。
+# 好处：新机器装上就能用拆集/质检，不用先复制 manju_workspace。
+# MANJU 下那份仍保留，是提示词维护的主副本；两边以仓库这份为运行时准绳。
+PIPELINE_TOOLS = config.BASE / "tools" / "pipeline"
+EXTERNAL_TOOLS = MANJU / "00_流程文档" / "02_规范与手册" / "tools"
+
+
+def _tool(name: str) -> Path:
+    """优先用仓库内的工具脚本，仓库没有再退回 MANJU 的外部副本。"""
+    local = PIPELINE_TOOLS / name
+    if local.is_file():
+        return local
+    return EXTERNAL_TOOLS / name
+
+
+TOOLS = PIPELINE_TOOLS  # 兼容旧引用；实际取脚本请用 _tool()
 PREVIZ_TOOLS = config.BASE / "tools" / "previz"
 PREVIZ_GEN = PREVIZ_TOOLS / "gen_previs.py"
 PREVIZ_BUILD = PREVIZ_TOOLS / "build_previs_all.py"
@@ -51,12 +66,12 @@ PREVIZ_ENGINES = {
     "3d": PREVIZ_TOOLS / "engine_3d.py",
     "real": PREVIZ_TOOLS / "engine_real.py",
 }
-CHECK_PREVIZ = TOOLS / "check_previs_data.py"
-SPLIT_SCRIPT = TOOLS / "split_script.py"
-CHECK_SPLIT = TOOLS / "check_split.py"
-CHECK_STORYBOARD = TOOLS / "check_storyboard.py"
-CHECK_STORYBOARD_3D = TOOLS / "check_storyboard_3d.py"
-CHECK_STORYBOARD_REAL = TOOLS / "check_storyboard_real_v64.py"
+CHECK_PREVIZ = _tool("check_previs_data.py")
+SPLIT_SCRIPT = _tool("split_script.py")
+CHECK_SPLIT = _tool("check_split.py")
+CHECK_STORYBOARD = _tool("check_storyboard.py")
+CHECK_STORYBOARD_3D = _tool("check_storyboard_3d.py")
+CHECK_STORYBOARD_REAL = _tool("check_storyboard_real_v64.py")
 STORYBOARD_LEARNING_FILE = config.BASE / "data" / "storyboard_learning.json"
 STYLE_DIRS = {"3d": "3D漫", "real": "仿真人"}
 STAGE_LABELS = {
