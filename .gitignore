@@ -88,3 +88,5 @@ desktop.ini
 
 # 发版流程的互斥锁（运行时生成）
 .release_flow.lock
+workflow_console/data/project_members.json.bak
+workflow_console/data/project_members.json.lock

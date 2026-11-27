@@ -25,7 +25,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import os
 import threading
 import time
@@ -33,6 +35,9 @@ import uuid
 from pathlib import Path
 
 import config
+
+
+log = logging.getLogger("project_org")
 
 
 PROJECT_MEMBERS_FILE = config.BASE / "data" / "project_members.json"
@@ -66,6 +71,52 @@ class ProjectAccessError(Exception):
 
 
 _WRITE_LOCK = threading.Lock()
+
+# 跨进程写锁。进程内的 threading.Lock 挡不住「服务在处理请求的同时，有人在
+# 命令行跑脚本改权限」——两边各自 read-modify-write，后写的把前写的整份覆盖，
+# 成员名单会丢人（今天三次「数据被覆盖」都是同一类并发写）。filelock 是本机
+# 已装的成熟库，锁文件跟着 PROJECT_MEMBERS_FILE 走，测试重定向后自动隔离。
+FILE_LOCK_TIMEOUT = 8.0
+
+
+def _file_lock():
+    """返回跨进程锁；filelock 不可用（精简打包环境）时返回 None 降级。"""
+    try:
+        from filelock import FileLock  # 延迟导入：缺库不能让整个权限模块 import 失败
+    except Exception:
+        return None
+    try:
+        return FileLock(str(str(PROJECT_MEMBERS_FILE) + ".lock"), timeout=FILE_LOCK_TIMEOUT)
+    except Exception:
+        return None
+
+
+@contextlib.contextmanager
+def _write_guard():
+    """所有写入的唯一入口：进程内串行 + 跨进程互斥，锁覆盖「读盘→改→写回」全程。"""
+    _WRITE_LOCK.acquire()
+    lock = _file_lock()
+    acquired = False
+    try:
+        if lock is not None:
+            try:
+                lock.acquire()
+                acquired = True
+            except Exception:
+                # 拿不到跨进程锁（超时/文件系统异常）时不阻断写：让「设为私密」
+                # 「邀请」直接报错比偶发丢更新更糟。降级为进程内串行并记账。
+                log.warning("权限跨进程锁未取得，降级为进程内串行：%s", PROJECT_MEMBERS_FILE)
+        yield
+    finally:
+        if acquired:
+            try:
+                lock.release()
+            except Exception:
+                pass
+        try:
+            _WRITE_LOCK.release()
+        except Exception:
+            pass
 
 
 def _now() -> str:
@@ -304,7 +355,7 @@ def create_project(
     visibility = str(visibility or "private").strip().lower()
     if visibility not in VISIBILITIES:
         raise ValueError(f"visibility 只能是 {VISIBILITIES}")
-    with _WRITE_LOCK:
+    with _write_guard():
         store = load_store()
         record = store["projects"].get(pid)
         if record is not None:
@@ -334,7 +385,7 @@ def ensure_projects(
         raise ValueError(f"visibility 只能是 {VISIBILITIES}")
     requested = [str(pid or "").strip() for pid in (project_ids or ())]
     requested = [pid for pid in requested if pid]
-    with _WRITE_LOCK:
+    with _write_guard():
         store = load_store()
         created = []
         for pid in requested:
@@ -375,7 +426,7 @@ def sync_from_project(
     want = str(visibility or "").strip().lower()
     if not pid:
         raise ValueError("项目 id 不能为空")
-    with _WRITE_LOCK:
+    with _write_guard():
         store = load_store()
         record = store["projects"].get(pid)
         if record is None:
@@ -417,7 +468,7 @@ def set_visibility(
     visibility = str(visibility or "").strip().lower()
     if visibility not in VISIBILITIES:
         raise ValueError(f"visibility 只能是 {VISIBILITIES}")
-    with _WRITE_LOCK:
+    with _write_guard():
         store = load_store()
         record = store["projects"].get(pid)
         if record is None:
@@ -472,7 +523,7 @@ def add_member(
     uid = str(user_id or "").strip()
     if not uid:
         raise ValueError("user_id 不能为空")
-    with _WRITE_LOCK:
+    with _write_guard():
         store, record = _project_for_mutation(project_id)
         pid = str(project_id or "").strip()
         _require_manager(record, pid, actor_id, actor_role)
@@ -507,7 +558,7 @@ def set_member_role(
     if role_normalized not in MEMBER_ROLES:
         raise ValueError("项目成员角色只能是 editor 或 viewer")
     uid = str(user_id or "").strip()
-    with _WRITE_LOCK:
+    with _write_guard():
         store, record = _project_for_mutation(project_id)
         _require_manager(record, str(project_id or ""), actor_id, actor_role)
         if record.get("owner") == uid:
@@ -531,7 +582,7 @@ def remove_member(
 ) -> dict:
     """移除成员：立刻失效（判定每次读盘，不做内存缓存）。"""
     uid = str(user_id or "").strip()
-    with _WRITE_LOCK:
+    with _write_guard():
         store, record = _project_for_mutation(project_id)
         _require_manager(record, str(project_id or ""), actor_id, actor_role)
         if record.get("owner") == uid:
