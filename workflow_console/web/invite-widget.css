@@ -1,13 +1,16 @@
 /* 点名邀请组件：头像墙 + 收到邀请的弹窗。
    单独一个文件，是因为 style.css 正在被 UI 改版 token 化，
-   两个人同时改同一个 7500 行文件必然冲突。这里的样式不依赖它们，
-   只用带兜底值的变量。 */
+   两个人同时改同一个 7500 行文件必然冲突。
+   变量引用已对齐 style.css 的 token 别名：--accent / --muted / --line /
+   --text / --surface 都在 style.css 有定义（指向 --color-* token），
+   没有 style.css 时用兜底值。次级底色用 color-mix(surface 92%, bg)，
+   与项目里既有写法一致（style.css 次级面板同款）。 */
 
 .invite-hint {
   font-size: 12px;
   line-height: 1.6;
   color: var(--muted, #6b7280);
-  background: var(--panel-soft, #f8fafc);
+  background: color-mix(in srgb, var(--surface, #ffffff) 92%, var(--bg, #f1f2f4));
   border: 1px solid var(--line, #e5e7eb);
   border-radius: 10px;
   padding: 8px 10px;
@@ -36,7 +39,7 @@
   gap: 6px;
   border: 1px solid var(--line, #e5e7eb);
   border-radius: 12px;
-  background: var(--panel, #ffffff);
+  background: var(--surface, #ffffff);
   color: inherit;
   font: inherit;
   cursor: pointer;
@@ -55,7 +58,7 @@
 }
 
 .invite-avatar.is-member {
-  background: var(--panel-soft, #f8fafc);
+  background: color-mix(in srgb, var(--surface, #ffffff) 92%, var(--bg, #f1f2f4));
 }
 
 .invite-avatar.is-pending {
@@ -110,7 +113,7 @@
   height: 8px;
   border-radius: 50%;
   background: #22c55e;
-  box-shadow: 0 0 0 2px var(--panel, #fff);
+  box-shadow: 0 0 0 2px var(--surface, #fff);
 }
 
 .invite-arrive-body {
