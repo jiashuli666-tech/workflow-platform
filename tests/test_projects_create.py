@@ -141,6 +141,23 @@ class AccessBridgeTest(unittest.TestCase):
         self.assertEqual(s["owner"], "u_boss")
         self.assertEqual({m["user_id"] for m in s["members"]}, {"u_view", "u_edit"})
 
+    def test_write_shrink_guard(self) -> None:
+        """save_projects 必须接塌方熔断：项目数骤减拒绝落盘。"""
+        current = projects.load_projects()
+        self.assertGreaterEqual(len(current), 3)
+        original = list(current)
+        # 清空 → 拦截
+        with self.assertRaises(RuntimeError):
+            projects.save_projects([])
+        # 从多个塌到 1 个 → 拦截
+        with self.assertRaises(RuntimeError):
+            projects.save_projects(original[:1])
+        # 正常删一个 → 放行
+        projects.save_projects(original[:-1])
+        self.assertEqual(len(projects.load_projects()), len(original) - 1)
+        # 还原，别影响后面的用例
+        projects.save_projects(original)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

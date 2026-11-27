@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 import config
+import guard
 import project_org
 
 
@@ -34,6 +35,15 @@ def save_projects(items: list[dict]) -> None:
     建项目、迁移反建项目都走这里。备份让误写可回退，和 accounts 同一套纪律。
     """
     PROJECTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    # 塌方熔断：项目数骤减时拒绝落盘（20261127 项目卡被测试追加/覆盖的教训）。
+    # 旧数量读不到按 0 处理——文件本来就坏时，guard 的比较没有意义。
+    old_count = 0
+    if PROJECTS_FILE.exists():
+        try:
+            old_count = len(json.loads(PROJECTS_FILE.read_text(encoding="utf-8")))
+        except Exception:
+            old_count = 0
+    guard.guard_shrink("projects.json", old_count, len(items))
     if PROJECTS_FILE.exists():
         backup = PROJECTS_FILE.with_suffix(".json.bak")
         backup.write_bytes(PROJECTS_FILE.read_bytes())
