@@ -1316,6 +1316,10 @@ function inviteWallState(user, projectData) {
   ) {
     return "pending";
   }
+  // 服务端还没把 pending_invites 拼进 /api/project/members 时，
+  // 至少记住本次会话里刚发出去的邀请，别让人重复点。
+  const localPending = state.directInvited?.[projectData?.project_id || ""];
+  if (localPending?.has(user.user_id)) return "pending";
   return "open";
 }
 
@@ -1374,6 +1378,10 @@ async function sendDirectInvite(projectId, userId, button) {
       body: JSON.stringify({ project_id: projectId, user_id: userId, role }),
     });
     if (!data.ok) throw new Error(data.error || "邀请失败");
+    if (!state.directInvited) state.directInvited = {};
+    const bucket = state.directInvited[projectId] || new Set();
+    bucket.add(userId);
+    state.directInvited[projectId] = bucket;
     if (status) {
       status.textContent = data.duplicate ? "已经邀请过了，等他回复" : "邀请已发出，等他确认";
     }
