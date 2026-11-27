@@ -29,9 +29,12 @@ BUILD = REPO_ROOT / "workbench_desktop_build"
 ICON = REPO_ROOT / "workbench_desktop" / "icon.ico"
 
 # (显示名, 目标, 说明)
+#
+# 「工作流总控台」2026-11-27 由老板要求移除：桌面上已经有「WorkFlow 工作台」
+# （独立窗口）和「工作流云端控制台」，本机 8898 不再单独放浏览器入口。
+# 要恢复就把它加回列表再跑一次 fix，脚本会重建。
 SHORTCUTS = [
     ("WorkFlow 工作台", BUILD / "WorkFlowWorkbench.exe", "WorkFlow 工作台"),
-    ("工作流总控台", CONSOLE / "启动工作流总控台.bat", "工作流总控台 · 本地服务 8898"),
     ("工作流云端控制台", CONSOLE / "启动云端控制台.bat", "云端协同控制台 · 8897"),
 ]
 
