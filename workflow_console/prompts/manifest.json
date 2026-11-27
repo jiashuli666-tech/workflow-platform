@@ -24,8 +24,9 @@
     {
       "key": "PROMPT_REAL_STORYBOARD",
       "file": "00_流程文档/01_提示词/仿真人/分镜/竖屏仿真人分镜_v6.4_时序绑定版.txt",
-      "bytes": 76104,
-      "sha256": "5f2f7da6e8805f77"
+      "bytes": 75515,
+      "sha256": "5570e3c50d648f3c",
+      "updated": "2026-11-27-Gemini-merge"
     },
     {
       "key": "PROMPT_3D_STORYBOARD_REPAIR",
@@ -39,5 +40,7 @@
       "bytes": 2264,
       "sha256": "1dba1ed3fa83f9c1"
     }
-  ]
+  ],
+  "merged_at": "2026-11-27",
+  "merge_note": "与 workbuddy B 树双向合并：回填缺失替代规则、升级横屏负向六行；保留年代题材锁定条款"
 }
