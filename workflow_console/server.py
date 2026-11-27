@@ -605,9 +605,9 @@ class Handler(SimpleHTTPRequestHandler):
         actor = self.actor()
         try:
             project_org.require(
-                actor.get("user_id", ""),
-                project_id,
-                actor.get("role", ""),
+                user_id=actor.get("user_id", ""),
+                project_id=project_id,
+                global_role=actor.get("role", ""),
                 write=write,
             )
             return True
@@ -841,9 +841,9 @@ class Handler(SimpleHTTPRequestHandler):
             all_items = projects.load_projects()
             visible = set(
                 project_org.visible_projects(
-                    user_id,
-                    role,
-                    [str(item.get("id") or "") for item in all_items],
+                    user_id=user_id,
+                    global_role=role,
+                    project_ids=[str(item.get("id") or "") for item in all_items],
                 )
             )
             items = []
@@ -852,7 +852,9 @@ class Handler(SimpleHTTPRequestHandler):
                 if pid not in visible:
                     continue
                 summary = projects.project_summary(item)
-                summary["my_role"] = project_org.role_in_project(user_id, pid, role)
+                summary["my_role"] = project_org.role_in_project(
+                    user_id=user_id, project_id=pid, global_role=role
+                )
                 summary["visibility"] = project_org.visibility_of(pid)
                 items.append(summary)
             self.send_json({"items": items})
@@ -883,7 +885,9 @@ class Handler(SimpleHTTPRequestHandler):
                     kept = []
                     for item in items:
                         pid = mapping.get(str(item.get("id") or ""), "")
-                        if pid and project_org.can_read(user_id, pid, role):
+                        if pid and project_org.can_read(
+                            user_id=user_id, project_id=pid, global_role=role
+                        ):
                             kept.append(item)
                     items = kept
             self.send_json({"ok": True, "items": items})
