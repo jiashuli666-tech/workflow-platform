@@ -1,0 +1,180 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""模拟一台全新的机器，验证「装上去就能用」。
+
+为什么需要它
+------------
+老板要把工作台发给团队成员，每人装在自己电脑上。这意味着安装包里必须
+自带所有能跑的东西——老板这台机器上有的外部目录（manju_workspace、
+剪映草稿、模型网关），同事的机器上都没有。
+
+2026-11-27 真踩过：6 个流水线工具脚本（拆集、三种质检）指向
+`manju_workspace/00_流程文档/.../tools` 下的外部副本。老板这台有，
+别人装上第一件事「拖剧本拆集」就报「目录无效」——主链路第一步就断。
+脚本收进仓库之后，**收进仓库不等于进安装包**：payload 是单独同步的，
+体检的 [4] 会报漂移，但不跑这个脚本就不知道「装上去到底能不能用」。
+
+它做的事
+--------
+1. 把 payload/workflow_console 复制到一个全新临时目录（模拟安装位置）
+2. 在那里 import pipeline，逐个检查工具脚本路径是否指向**安装目录内**
+   （指向外面就说明又退回了外部副本，同事机器上必断）
+3. 真跑一次拆集：造一个两集的测试剧本，看能不能拆出 2 个文件
+
+用法：
+
+    py -3.12 tools/check_fresh_install.py            # 完整验证
+    py -3.12 tools/check_fresh_install.py --keep     # 保留临时目录（排查用）
+
+退出码：0 通过；1 有问题。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PAYLOAD = ROOT / "workbench_desktop" / "payload" / "workflow_console"
+
+TOOL_ATTRS = (
+    "CHECK_PREVIZ",
+    "SPLIT_SCRIPT",
+    "CHECK_SPLIT",
+    "CHECK_STORYBOARD",
+    "CHECK_STORYBOARD_3D",
+    "CHECK_STORYBOARD_REAL",
+)
+
+
+def enable_utf8_console() -> None:
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            ctypes.windll.kernel32.SetConsoleOutputCP(65001)
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+
+def main() -> int:
+    enable_utf8_console()
+    ap = argparse.ArgumentParser(description="模拟空机器，验证安装包自带全部依赖")
+    ap.add_argument("--keep", action="store_true", help="保留临时目录")
+    args = ap.parse_args()
+
+    if not PAYLOAD.is_dir():
+        print(f"没有 payload：{PAYLOAD}\n先跑 py -3.12 tools/release_check.py sync")
+        return 1
+
+    tmp = Path(tempfile.mkdtemp(prefix="fresh_install_"))
+    target = tmp / "workflow_console"
+    print(f"模拟安装位置：{target}")
+    shutil.copytree(
+        PAYLOAD, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
+    )
+    print(f"复制完成，{sum(1 for p in target.rglob('*') if p.is_file())} 个文件\n")
+
+    bad = 0
+    try:
+        # 1) 工具脚本必须都在安装目录内
+        print("[1] 流水线工具脚本是否随安装包一起走")
+        probe = target / "_probe_tools.py"
+        probe.write_text(
+            "import sys, json\n"
+            "from pathlib import Path\n"
+            "sys.path.insert(0, str(Path(__file__).resolve().parent))\n"
+            "import pipeline\n"
+            f"names = {list(TOOL_ATTRS)!r}\n"
+            "out = {}\n"
+            "for n in names:\n"
+            "    p = getattr(pipeline, n, None)\n"
+            "    out[n] = str(p) if p else ''\n"
+            "print('RESULT:' + json.dumps(out))\n",
+            encoding="utf-8",
+        )
+        res = subprocess.run(
+            [sys.executable, str(probe)],
+            cwd=str(target), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=180,
+        )
+        if res.returncode != 0:
+            print("   导入 pipeline 失败：")
+            print("   " + (res.stderr or "")[-1200:].replace("\n", "\n   "))
+            return 1
+
+        result_line = next(
+            (ln for ln in res.stdout.splitlines() if ln.startswith("RESULT:")), ""
+        )
+        paths = json.loads(result_line[7:]) if result_line else {}
+        root_str = str(target.resolve()).lower()
+        for name in TOOL_ATTRS:
+            p = paths.get(name, "")
+            if not p:
+                print(f"   [缺 ] {name}")
+                bad += 1
+                continue
+            inside = p.lower().startswith(root_str)
+            exists = Path(p).is_file()
+            if inside and exists:
+                print(f"   [OK ] {name:26} 在安装目录内")
+            elif not inside:
+                print(f"   [外 ] {name:26} 指向安装目录之外：{p}")
+                bad += 1
+            else:
+                print(f"   [缺 ] {name:26} 文件不存在：{p}")
+                bad += 1
+
+        # 2) 真跑一次拆集
+        print("\n[2] 真跑一次拆集（模拟同事拖进一个剧本）")
+        print("    注意：这一步在开发机上可能「假通过」——")
+        print("    如果脚本没进安装包，_tool() 会退回 MANJU 外部副本，而这台机器上有。")
+        print("    所以真正的守门是上面 [1] 的路径检查，这一步只验证脚本本身能跑。")
+        script = Path(paths.get("SPLIT_SCRIPT", ""))
+        if not script.is_file():
+            print("   跳过：拆集脚本不在安装包里")
+            bad += 1
+        else:
+            src = tmp / "测试剧本.txt"
+            src.write_text(
+                "第1集 开场\n"
+                + "这是一段测试正文，用来验证拆集能不能在空机器上工作。" * 8
+                + "\n第2集 转折\n"
+                + "第二集的正文，同样是测试内容。" * 8,
+                encoding="utf-8",
+            )
+            out_dir = tmp / "拆集输出"
+            out_dir.mkdir()
+            run = subprocess.run(
+                [sys.executable, str(script), str(src), "空机测试", str(out_dir)],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=300,
+            )
+            produced = sorted(p.name for p in out_dir.glob("*.txt"))
+            if run.returncode == 0 and len(produced) == 2:
+                print(f"   通过：拆出 {len(produced)} 集 {produced}")
+            else:
+                print(f"   失败：退出码 {run.returncode}，产出 {produced}")
+                print("   " + ((run.stdout or "") + (run.stderr or "")).strip()[-800:])
+                bad += 1
+
+        print()
+        if bad:
+            print(f"=== {bad} 项有问题，这个包发给同事会出问题 ===")
+            return 1
+        print("=== 通过：这个包在全新机器上能拆集 ===")
+        return 0
+    finally:
+        if args.keep:
+            print(f"\n临时目录保留在：{tmp}")
+        else:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

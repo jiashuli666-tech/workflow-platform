@@ -6,22 +6,25 @@
 所以 git 永远不会提醒你「源码改了、安装包里还是旧的」。已经因此出过两次事故：
 装完起不来、装的是前天的代码。规矩写在文档里没人看，所以做成脚本。
 
-六个步骤，任何一步不过就停，不会带着问题上线：
+七个步骤，任何一步不过就停，不会带着问题上线：
 
     1. sync    源码 -> 安装包 payload（清垃圾、补缺失）
     2. check   语法 / 缺失模块 / 源码与 payload 漂移 / 垃圾文件，必须 0 阻塞
+    2b. 测试   跑全量测试，并确认测试没写坏生产数据
     3. restart 重启 8898，让服务跑上新代码
     4. smoke   冒烟测试：服务活着、前端与源码一致、跑的是当前提交、鉴权拦截生效
     5. build   打包 EXE + 安装器 + 刷新更新清单
-    6. gui     真的启动打好的两个 exe，确认界面渲染出来了（只有 release 跑）
+    6. fresh   模拟一台空机器：安装包里自带的脚本真的能跑（发给团队前必过）
+    7. gui     真的启动打好的两个 exe，确认界面渲染出来了
 
 用法：
 
     py -3.12 tools/release_flow.py verify     # 1~4，只验证不打包（日常用这个）
-    py -3.12 tools/release_flow.py release    # 1~6，完整出包
+    py -3.12 tools/release_flow.py release    # 1~7，完整出包
     py -3.12 tools/release_flow.py check      # 只跑第 2 步
 
     --no-restart   跳过重启（服务不想被打断时用，但 smoke 会提示版本不一致）
+    --no-fresh     跳过空机器验证（不建议：发给团队前必须过）
     --no-gui       打包后不启动 exe 验证界面（会短暂弹出窗口）
     --base URL     smoke 用的服务地址
 
@@ -224,6 +227,25 @@ def step_smoke(base: str) -> bool:
     return True
 
 
+def step_fresh_install() -> bool:
+    """打完包后，模拟一台全新机器，确认装上去真能用。
+
+    老板要把工作台发给团队成员，每人装自己电脑上。这台机器上有的外部目录
+    （manju_workspace 等）别人没有，所以「在开发机上能跑」不等于「装上去能跑」。
+    2026-11-27 踩过：拆集/质检脚本指向 MANJU 外部副本，别人装上第一步就断。
+    """
+    step("6 空机器验证（模拟同事装在自己电脑上）")
+    rc = subprocess.run(
+        [sys.executable, str(TOOLS / "check_fresh_install.py")],
+        cwd=str(ROOT),
+    ).returncode
+    if rc != 0:
+        bad("这个包在全新机器上跑不起来，别发给团队")
+        return False
+    ok()
+    return True
+
+
 def step_build() -> bool:
     step("5 打包 EXE + 安装器")
     import release_check
@@ -243,7 +265,7 @@ def step_gui() -> bool:
     只有真的启动它、看到窗口里有内容，才算数。会短暂弹出窗口，验完自动关。
     两个 exe 都要验——设备客户端是给别人电脑用的，坏了在老板这台看不出来。
     """
-    step("6 启动打好的 exe 验证界面（会弹出窗口，每个约 15 秒后自动关闭）")
+    step("7 启动打好的 exe 验证界面（会弹出窗口，每个约 15 秒后自动关闭）")
     print("    即将弹出两个程序窗口，这是验证步骤，不是出错。")
     print("    请别手动关它们——关掉了会被判成「界面打不开」，脚本会自动关闭。")
     print("    不想弹窗：加 --no-gui（但这样就等于放弃了这层保护）。")
@@ -355,6 +377,7 @@ def main() -> int:
     ap.add_argument("--base", default=DEFAULT_BASE)
     ap.add_argument("--no-restart", action="store_true", help="跳过重启服务")
     ap.add_argument("--no-gui", action="store_true", help="打包后不启动 exe 验证界面")
+    ap.add_argument("--no-fresh", action="store_true", help="跳过空机器验证（不建议：发给团队前必须过）")
     ap.add_argument("--allow-dirty", action="store_true", help="工作区有未提交改动也放行（包里的内容不对应任何提交，慎用）")
     ap.add_argument("--no-tests", action="store_true", help="跳过测试隔离检查（不建议）")
     args = ap.parse_args()
@@ -384,6 +407,8 @@ def _run(args, started: float) -> int:
         return 1
     if args.cmd == "release":
         if not step_build():
+            return 1
+        if not args.no_fresh and not step_fresh_install():
             return 1
         if args.no_gui:
             print("\n    已跳过界面验证（--no-gui）")
