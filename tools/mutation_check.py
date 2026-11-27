@@ -77,6 +77,14 @@ MUTATIONS = [
         "test": "tests.test_manual_executor",
         "why": "自动链路的工序能被手动接口触发，绕过状态机",
     },
+    {
+        "name": "沙箱写操作不再拒绝，apply 会假装成功",
+        "file": "workflow_console/hanshuang_import.py",
+        "old": "def _sandbox_write_refused(op: str) -> dict:",
+        "new": 'def _sandbox_write_refused(op: str) -> dict:\n    return {"ok": True}',
+        "test": "tests.test_sandbox_gate",
+        "why": "沙箱里 apply 会返回成功，看起来跑通了、实际生产库一个字节没动",
+    },
 ]
 
 
