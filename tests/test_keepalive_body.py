@@ -127,6 +127,35 @@ class KeepAliveAfterRejectTest(unittest.TestCase):
         self.assertIn("200", second, f"同连接上的第二个请求被污染：{second}")
         self.assertIn(b'"ok":true', payload.replace(b" ", b""))
 
+    def test_malformed_json_does_not_hang(self) -> None:
+        """闸里试读 body 解析失败后，分支再读一次不能挂住线程。
+
+        gate_run_by_body 会先读一遍 body 试探；JSON 非法时 json.loads 抛异常，
+        但字节已经从 socket 读走了。如果这时不记「读过了」，分支里的
+        read_json_body 会再 read(Content-Length) —— 没有数据可读，线程挂住，
+        还会把下一个请求的字节当成 body 吃掉。
+        socket 超时 5 秒，挂住这里就会以 socket.timeout 失败。
+        """
+        body = b'{"username": '
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            sock.sendall(
+                b"POST /api/account/login HTTP/1.1\r\n"
+                b"Host: 127.0.0.1:%d\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Content-Length: %d\r\n\r\n" % (self.port, len(body))
+                + body
+            )
+            first, _ = read_response(sock)
+            # 状态码不限定（登录接口对空凭据也回 200 + ok:false），
+            # 这条用例要证的是「不挂住、不吞下一个请求」
+            self.assertIn("HTTP/1.1", first)
+
+            sock.sendall(
+                b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" % self.port
+            )
+            second, _ = read_response(sock)
+        self.assertIn("200", second, f"同连接上的后续请求被吞：{second}")
+
 
 if __name__ == "__main__":
     unittest.main()

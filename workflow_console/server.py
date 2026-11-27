@@ -417,6 +417,12 @@ class Handler(SimpleHTTPRequestHandler):
         status: int = 200,
         headers: dict | None = None,
     ) -> None:
+        # 统一收口：POST 在回响应之前必须把请求体排空。
+        # 逐个分支补一行必然漏（今天已经漏了四处：401/403 拦截、两个二进制上传、device/register 403、
+        # do_POST 末尾 404），而且以后新加的分支还会漏。放在这里一处覆盖全部。
+        # discard_request_body 自带「_payload 已缓存就跳过」的保护，读过的分支不受影响。
+        if getattr(self, "command", "") == "POST":
+            self.discard_request_body()
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         try:
             self.send_response(status)
@@ -774,8 +780,15 @@ class Handler(SimpleHTTPRequestHandler):
         cached = getattr(self, "_payload", None)
         if cached is not None:
             return cached
+        if getattr(self, "_body_drained", False):
+            # body 已经在闸里试读过但解析失败：再读一次会挂住这个线程，
+            # 并把下一个请求的字节当成 body 吃掉。回空对象让分支报「缺少参数」。
+            self._payload = {}
+            return self._payload
         length = int(self.headers.get("Content-Length", "0") or 0)
         raw = self.rfile.read(length) if length > 0 else b""
+        # 读过了就打标记：哪怕下面 json.loads 抛异常，也不能再读第二遍
+        self._body_drained = True
         payload = json.loads(raw.decode("utf-8")) if raw else {}
         self._payload = payload
         return payload
@@ -791,19 +804,36 @@ class Handler(SimpleHTTPRequestHandler):
 
         已经有 _payload 说明 body 读过了，不用再读。分块传输没有 Content-Length，
         这里判断不了剩余长度——那种请求本来也不该复用连接，交给上层断连。
+
+        `_body_drained` 是给二进制上传分支用的：它们直接 rfile.read 读走整段，
+        不经过 read_json_body，若不认这个标记，上传成功后才出错的分支会在这里
+        再读一遍 Content-Length —— 那一下会挂住线程，还会把下一个请求的字节吃掉。
+
+        必须幂等：send_json 统一排空一次、do_POST 的提前返回再排空一次，同一个请求
+        会进来两次。第二次若还去读，读的就是下一个请求的字节（实测把 401 后的
+        GET 整条吞掉，连接直接断）。所以读完立刻打标记。
         """
         if getattr(self, "_payload", None) is not None:
+            return
+        if getattr(self, "_body_drained", False):
             return
         try:
             length = int(self.headers.get("Content-Length", "0") or 0)
         except ValueError:
             length = 0
+        self._body_drained = True
         if length <= 0:
+            return
+        if length > 1_000_000:
+            # 超限的上传（25MB 垫图那类）不排空：读完只为丢掉没有意义，
+            # 直接结束这条连接，让客户端下次新建。
+            self.close_connection = True
             return
         try:
             self.rfile.read(length)
         except (OSError, ValueError):
             pass
+        self._body_drained = True
 
     def do_GET(self) -> None:
         parsed = normalize_api_path(urlparse(self.path))
@@ -1853,6 +1883,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if length <= 0:
                     raise ValueError("文件为空")
                 data = self.rfile.read(length)
+                self._body_drained = True
                 filename = unquote(self.headers.get("X-Filename", "script.docx"))
                 drama = unquote(self.headers.get("X-Drama", ""))
                 style = (self.headers.get("X-Style") or "real").strip().lower()
@@ -2704,12 +2735,11 @@ class Handler(SimpleHTTPRequestHandler):
                 if length > 25 * 1024 * 1024:
                     raise ValueError("单张垫图不能超过 25MB")
                 data = self.rfile.read(length)
+                self._body_drained = True
                 filename = unquote(self.headers.get("X-Filename", "style.png"))
                 self.send_json(pipeline.style_upload(run_id, filename, data))
             except Exception as exc:
                 logger.exception("style upload failed")
-                # 超限/缺参路径 body 未读，先排空再回 500，否则残留体粘坏下一个请求
-                self.discard_request_body()
                 self.send_json({"ok": False, "error": str(exc)}, 500)
             return
 
@@ -2801,12 +2831,11 @@ class Handler(SimpleHTTPRequestHandler):
                 if not run_id or length <= 0:
                     raise ValueError("缺少项目或文件")
                 data = self.rfile.read(length)
+                self._body_drained = True
                 filename = unquote(self.headers.get("X-Filename", "asset.png"))
                 self.send_json(pipeline.asset_gen_import(run_id, filename, data))
             except Exception as exc:
                 logger.exception("asset gen import failed")
-                # 超限/缺参路径 body 未读，先排空再回 500
-                self.discard_request_body()
                 self.send_json({"ok": False, "error": str(exc)}, 500)
             return
 
