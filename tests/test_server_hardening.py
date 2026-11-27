@@ -145,5 +145,42 @@ class BoolFlagTest(unittest.TestCase):
         self.assertTrue(got["TRUE"])
 
 
+class PortProbeTest(unittest.TestCase):
+    def test_wildcard_host_probes_loopback(self) -> None:
+        """config.HOST 是 0.0.0.0 时，探测本机端口必须走回环。
+
+        0.0.0.0 是监听用的通配地址，不是可连接的目的地址。直接连它会报
+        WinError 10049，导致本机正在跑的 magpie / zen-relay 被自检判成异常。
+        """
+        code = r'''
+import json, socket, server
+
+srv = socket.socket()
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", 0))
+srv.listen(8)  # 队列要够深：连测三次、中间不 accept，backlog=1 会把后两次挤掉
+port = srv.getsockname()[1]
+
+result = {
+    "wildcard": server.port_open(port, "0.0.0.0"),
+    "default": server.port_open(port),
+    "loopback": server.port_open(port, "127.0.0.1"),
+}
+srv.close()
+result["closed"] = server.port_open(port, "0.0.0.0")
+print(json.dumps(result))
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run_in_console(code, Path(tmp) / "probe.log")
+        self.assertEqual(
+            out.returncode, 0, "导入 server 失败:\n" + out.stderr.decode("utf-8", "replace")
+        )
+        got = json.loads(out.stdout.decode("utf-8"))
+        self.assertTrue(got["wildcard"], "传 0.0.0.0 时没能探到本机监听端口")
+        self.assertTrue(got["default"], "默认参数（config.HOST）时没能探到本机监听端口")
+        self.assertTrue(got["loopback"])
+        self.assertFalse(got["closed"], "端口关掉后仍报可连接")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

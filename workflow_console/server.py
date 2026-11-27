@@ -151,8 +151,14 @@ def tasklist_names() -> set[str]:
 
 
 def port_open(port: int, host: str = config.HOST, timeout: float = 0.25) -> bool:
+    # 0.0.0.0 / :: 是「监听所有网卡」的通配地址，不是能连接的目的地址。
+    # 拿它当连接目标，Windows 直接报 WinError 10049，于是本机明明在跑的服务
+    # 也被判成「异常」——环境自检里的 magpie / zen-relay 一直这么误报。
+    target = str(host or "").strip()
+    if target in {"", "0.0.0.0", "::", "[::]"}:
+        target = "127.0.0.1"
     try:
-        with socket.create_connection((host, port), timeout=timeout):
+        with socket.create_connection((target, port), timeout=timeout):
             return True
     except OSError:
         return False
