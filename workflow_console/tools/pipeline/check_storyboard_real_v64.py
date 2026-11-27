@@ -137,11 +137,15 @@ def main():
                     errs.append('段%d：单镜台词 %d 字 > 35「%s」' % (no, len(m.group(1)), m.group(1)[:20]))
             has_say = '说道' in ln
             has_os = '心想' in ln
-            if has_say or has_os:
+            # 时序标记只约束「现场说话」的镜头：①边说边做/②话音刚落即做/
+            # ③做完才说/④说着说着做，四种都涉及口型与动作的先后关系。
+            # 内心 OS（v6.4 硬约束 2.7）不是现场发声——嘴唇自然闭合、无口型，
+            # 不存在「说和做的时序」，要求它带 ①-④ 是误判。
+            if has_say:
                 if not any(s in ln for s in SEQ_MARK):
                     errs.append('段%d：台词镜缺时序型标记 ①/②/③/④' % no)
-                if has_say and has_os:
-                    errs.append('段%d：同一镜同时有说道与心想' % no)
+            if has_say and has_os:
+                errs.append('段%d：同一镜同时有说道与心想' % no)
             if has_os or '<内心OS>' in ln or '回忆OS' in ln:
                 if not any(k in ln for k in OS_CLOSE):
                     errs.append('段%d：OS 镜头缺「嘴唇自然闭合」' % no)
