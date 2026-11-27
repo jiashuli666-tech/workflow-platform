@@ -19,6 +19,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import config
+
+try:
+    from guard import guard_shrink  # 落盘前的塌方熔断（CodeBuddy 的独立模块）
+except Exception:  # 精简打包环境没有 guard.py 时降级，账号模块不能因它 import 失败
+    guard_shrink = None
 import project_org
 import projects as projects_module
 
@@ -223,7 +228,24 @@ def _load_store() -> dict:
     return store
 
 
+def _accounts_on_disk() -> int:
+    """盘上现有用户数。文件不存在按 0（首次安装，不算塌方）。"""
+    try:
+        payload = json.loads(ACCOUNTS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return 0
+    return len(payload.get("users") or [])
+
+
 def _save_store(store: dict) -> None:
+    # 落盘前的塌方熔断：用户数骤减（整份被夹具覆盖的形状）直接拒绝。
+    # 今天三次账号丢失全是这个形状；正常删成员（3→2）不会触发。
+    if guard_shrink is not None:
+        guard_shrink(
+            "accounts.json",
+            _accounts_on_disk(),
+            len(store.get("users") or []),
+        )
     ACCOUNTS_FILE.parent.mkdir(parents=True, exist_ok=True)
     if ACCOUNTS_FILE.is_file():
         backup = ACCOUNTS_FILE.with_suffix(".json.bak")
