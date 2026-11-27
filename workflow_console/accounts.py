@@ -193,7 +193,8 @@ _LOCK = threading.RLock()
 _SESSIONS: dict[str, dict] = {}
 _PRESENCE: dict[str, dict] = {}
 _ACTIVITY: list[dict] = []
-_SUBSCRIBERS: set[queue.Queue] = set()
+# 订阅者队列 -> 用户 id（"" 表示匿名订阅，只收广播）
+_SUBSCRIBERS: dict[queue.Queue, str] = {}
 _LOGIN_FAILURES: dict[str, dict] = {}
 
 ROLE_LABELS = {
@@ -360,9 +361,21 @@ def _presence_item(user: dict) -> dict:
     }
 
 
-def _publish(event_type: str, payload: dict) -> None:
+def _publish(event_type: str, payload: dict, target: str = "") -> None:
+    """推送事件。
+
+    target 为空：广播给所有订阅者（原有语义，老调用方一个都不用改）。
+    target 非空：只推给该 user_id 的订阅者。对方不在线就没人收到——
+    所以需要「下次登录补弹」的消息（比如定向邀请）必须同时落盘，
+    光靠这条通道会丢。
+    """
     message = {"type": event_type, "data": payload, "at": _now()}
-    for subscriber in list(_SUBSCRIBERS):
+    target = str(target or "")
+    with _LOCK:
+        subscribers = list(_SUBSCRIBERS.items())
+    for subscriber, user_id in subscribers:
+        if target and user_id != target:
+            continue
         try:
             subscriber.put_nowait(message)
         except queue.Full:
@@ -398,16 +411,17 @@ def _record_activity(
     return item
 
 
-def subscribe_events() -> queue.Queue:
+def subscribe_events(user_id: str = "") -> queue.Queue:
+    """订阅事件流。带上 user_id 才能收到定向推送（只发给你的邀请等）。"""
     subscriber: queue.Queue = queue.Queue(maxsize=80)
     with _LOCK:
-        _SUBSCRIBERS.add(subscriber)
+        _SUBSCRIBERS[subscriber] = str(user_id or "")
     return subscriber
 
 
 def unsubscribe_events(subscriber: queue.Queue) -> None:
     with _LOCK:
-        _SUBSCRIBERS.discard(subscriber)
+        _SUBSCRIBERS.pop(subscriber, None)
 
 
 def _team_snapshot(store: dict) -> dict:
@@ -1476,6 +1490,322 @@ def _public_invite(invite: dict) -> dict:
     }
 
 
+DIRECT_INVITE_TTL_HOURS = 168
+DIRECT_INVITE_LIMIT = 200
+
+
+def _prune_direct_invites(store: dict) -> None:
+    """过期的待回复邀请标记成 expired；总量超限时先丢已回复的。"""
+    now = time.time()
+    items = list(store.get("direct_invites") or [])
+    for item in items:
+        if (
+            str(item.get("status") or "pending") == "pending"
+            and float(item.get("expires_ts") or 0) <= now
+        ):
+            item["status"] = "expired"
+    if len(items) > DIRECT_INVITE_LIMIT:
+        rest = [i for i in items if str(i.get("status") or "") != "pending"]
+        pending = [i for i in items if str(i.get("status") or "") == "pending"]
+        room = max(0, DIRECT_INVITE_LIMIT - len(pending))
+        items = (rest[-room:] if room else []) + pending[-DIRECT_INVITE_LIMIT:]
+    store["direct_invites"] = items
+
+
+def _public_direct_invite(invite: dict, users_by_id: dict | None = None) -> dict:
+    sender_id = str(invite.get("created_by") or "")
+    sender = (users_by_id or {}).get(sender_id, {})
+    from_name = (
+        invite.get("created_by_name")
+        or sender.get("display_name")
+        or sender.get("username")
+        or "成员"
+    )
+    return {
+        "invite_id": invite.get("invite_id", ""),
+        "type": "direct",
+        "project_id": invite.get("project_id", ""),
+        "project_title": invite.get("project_title", ""),
+        "role": invite.get("role", "editor"),
+        "role_label": ROLE_LABELS.get(str(invite.get("role") or "editor"), "成员"),
+        "status": invite.get("status", "pending"),
+        "created_at": invite.get("created_at", ""),
+        "expires_at": invite.get("expires_at", ""),
+        "expires_ts": invite.get("expires_ts", 0),
+        "from_user_id": sender_id,
+        "from_name": from_name,
+        "from_avatar_color": sender.get("avatar_color", "#72867a"),
+        "from_initials": _initials(from_name),
+        "target_user_id": invite.get("target_user_id", ""),
+        "target_name": invite.get("target_name", ""),
+        "answered_at": invite.get("answered_at", ""),
+    }
+
+
+def _pending_from_store(store: dict, user_id: str) -> list[dict]:
+    uid = str(user_id or "")
+    if not uid:
+        return []
+    now = time.time()
+    users_by_id = {str(u.get("id") or ""): u for u in store.get("users") or []}
+    out = []
+    for item in store.get("direct_invites") or []:
+        if str(item.get("target_user_id") or "") != uid:
+            continue
+        if str(item.get("status") or "pending") != "pending":
+            continue
+        if float(item.get("expires_ts") or 0) <= now:
+            continue
+        out.append(_public_direct_invite(item, users_by_id))
+    out.sort(key=lambda i: str(i.get("created_at") or ""), reverse=True)
+    return out
+
+
+def pending_direct_invites(user_id: str) -> list[dict]:
+    """某人还没回复的定向邀请。离线时落的盘，登录后靠这条补弹。"""
+    with _LOCK:
+        store = _load_store()
+        before = [
+            (item.get("invite_id"), item.get("status"))
+            for item in store.get("direct_invites") or []
+        ]
+        _prune_direct_invites(store)
+        after = [
+            (item.get("invite_id"), item.get("status"))
+            for item in store.get("direct_invites") or []
+        ]
+        # 过期的顺手写回盘：不然「已过期」只活在内存里，下次读盘又是 pending
+        if before != after:
+            _save_store(store)
+        return _pending_from_store(store, user_id)
+
+
+def create_direct_invite(
+    token: str,
+    project_id: str,
+    user_id: str,
+    role: str = "editor",
+) -> dict:
+    """点名邀请：把某人拉进某一部剧，等他确认。
+
+    和「发邀请码」的区别：码是谁拿到谁能用，这个是点名到人，且对方不在线也不丢。
+    """
+    with _LOCK:
+        actor, session = _session_user(token)
+        if not actor or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True, "status": 401}
+        pid = str(project_id or "").strip()
+        target_id = str(user_id or "").strip()
+        if not pid or not target_id:
+            return {"ok": False, "error": "缺少项目或被邀请人", "status": 400}
+        if target_id == str(actor.get("id") or ""):
+            return {"ok": False, "error": "不能邀请自己", "status": 400}
+        if _wants_owner(role):
+            return {"ok": False, "error": "不能邀请成所有者", "status": 400}
+        normalized_role = _normalize_role(role, "editor")
+        if normalized_role not in ("editor", "viewer"):
+            return {"ok": False, "error": "项目内角色只能是 编辑 或 只读", "status": 400}
+        try:
+            projects = projects_module.load_projects()
+        except Exception:
+            projects = []
+        project = next((p for p in projects if str(p.get("id") or "") == pid), None)
+        if not project:
+            return {"ok": False, "error": f"项目不存在: {pid}", "status": 404}
+        store = _load_store()
+        target = next(
+            (u for u in store.get("users") or [] if str(u.get("id") or "") == target_id),
+            None,
+        )
+        if not target:
+            return {"ok": False, "error": "被邀请人不存在", "status": 404}
+        # 权限口径与发码一致：全局 owner/admin 全权，项目创建者只管自己那部剧
+        if not _is_manager(actor):
+            owner_id = project_org.describe(pid).get("owner_id")
+            if owner_id != str(actor.get("id") or ""):
+                return {
+                    "ok": False,
+                    "error": "只有这部剧的创建者或全局 owner/admin 能邀请成员",
+                    "status": 403,
+                }
+        # 注意不能拿 role_in_project 判「已是成员」：team 可见的剧对全局成员
+        # 一律返回 editor（隐式可读写），那不是成员记录。只认显式成员 + owner。
+        explicit_members = {
+            str(m.get("user_id") or "") for m in project_org.project_members(pid)
+        }
+        if str(project_org.project_owner(pid) or "") == target_id or target_id in explicit_members:
+            return {"ok": False, "error": "对方已经是这部剧的成员", "status": 409}
+        _prune_direct_invites(store)
+        for item in store.get("direct_invites") or []:
+            if (
+                str(item.get("project_id") or "") == pid
+                and str(item.get("target_user_id") or "") == target_id
+                and str(item.get("status") or "") == "pending"
+            ):
+                return {
+                    "ok": True,
+                    "invite": _public_direct_invite(item),
+                    "duplicate": True,
+                }
+        expires_ts = time.time() + DIRECT_INVITE_TTL_HOURS * 3600
+        invite = {
+            "invite_id": "dinv_" + uuid.uuid4().hex[:12],
+            "project_id": pid,
+            "project_title": str(project.get("name") or ""),
+            "target_user_id": target_id,
+            "target_name": target.get("display_name") or target.get("username") or "成员",
+            "role": normalized_role,
+            "status": "pending",
+            # 接受时要拿创建者当 actor 去写权限表（被邀请人自己没有管理权）
+            "created_by": str(actor.get("id") or ""),
+            "created_by_name": actor.get("display_name")
+            or actor.get("username")
+            or "成员",
+            "created_by_role": str(actor.get("role") or ""),
+            "created_at": _now(),
+            "expires_at": datetime.fromtimestamp(expires_ts)
+            .astimezone()
+            .isoformat(timespec="seconds"),
+            "expires_ts": expires_ts,
+        }
+        store.setdefault("direct_invites", []).append(invite)
+        _save_store(store)
+        public = _public_direct_invite(invite, {str(actor.get("id") or ""): actor})
+        _record_activity(
+            actor,
+            "invite_sent",
+            f"邀请了 {invite['target_name']} 加入《{invite['project_title']}》",
+            pid,
+        )
+        # 对方在线就立刻弹；不在线也不丢——落盘了，登录时 pending 补弹
+        _publish("invite", public, target=target_id)
+        return {"ok": True, "invite": public}
+
+
+def answer_direct_invite(token: str, invite_id: str, accept: bool) -> dict:
+    with _LOCK:
+        user, session = _session_user(token)
+        if not user or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True, "status": 401}
+        uid = str(user.get("id") or "")
+        store = _load_store()
+        _prune_direct_invites(store)
+        invite = next(
+            (
+                item
+                for item in store.get("direct_invites") or []
+                if str(item.get("invite_id") or "") == str(invite_id or "")
+            ),
+            None,
+        )
+        if not invite:
+            return {"ok": False, "error": "邀请不存在", "status": 404}
+        if str(invite.get("target_user_id") or "") != uid:
+            return {"ok": False, "error": "这条邀请不是发给你的", "status": 403}
+        if str(invite.get("status") or "pending") != "pending":
+            return {
+                "ok": False,
+                "error": f"邀请已处理（{invite.get('status')}）",
+                "status": 409,
+                "invite": _public_direct_invite(invite),
+            }
+        added: list[str] = []
+        if accept:
+            # 不能信创建时的角色快照：邀请发出后邀请人可能已被降权或删号
+            creator = next(
+                (
+                    u
+                    for u in store.get("users") or []
+                    if str(u.get("id") or "") == str(invite.get("created_by") or "")
+                ),
+                None,
+            )
+            still_owner = (
+                str(project_org.project_owner(str(invite.get("project_id") or "")) or "")
+                == str(invite.get("created_by") or "")
+            )
+            if not creator or not (_is_manager(creator) or still_owner):
+                invite["status"] = "cancelled"
+                invite["answered_at"] = _now()
+                _save_store(store)
+                return {
+                    "ok": False,
+                    "error": "邀请人已没有这部剧的管理权限，邀请失效",
+                    "status": 409,
+                }
+            result = project_org.add_member_to_projects(
+                [invite.get("project_id")],
+                uid,
+                str(invite.get("role") or "editor"),
+                actor_id=str(invite.get("created_by") or ""),
+                actor_role=str(creator.get("role") or ""),
+                added_by=str(invite.get("created_by") or ""),
+            )
+            added = list(result.get("added") or [])
+            if not added:
+                failed = (result.get("failed") or [{}])[0]
+                return {
+                    "ok": False,
+                    "error": failed.get("message") or "加入项目失败",
+                    "status": int(failed.get("status") or 400),
+                    "invite": _public_direct_invite(invite),
+                }
+            invite["status"] = "accepted"
+        else:
+            invite["status"] = "declined"
+        invite["answered_at"] = _now()
+        _save_store(store)
+        public = _public_direct_invite(invite)
+        # 告诉邀请人结果（他可能在线等回执）
+        _publish(
+            "invite_answer",
+            public,
+            target=str(invite.get("created_by") or ""),
+        )
+        _record_activity(
+            user,
+            "invite_answered",
+            (
+                f"接受了加入《{invite.get('project_title') or '项目'}》的邀请"
+                if accept
+                else f"婉拒了加入《{invite.get('project_title') or '项目'}》的邀请"
+            ),
+            str(invite.get("project_id") or ""),
+        )
+        return {"ok": True, "invite": public, "added": added}
+
+
+def cancel_direct_invite(token: str, invite_id: str) -> dict:
+    with _LOCK:
+        actor, session = _session_user(token)
+        if not actor or not session:
+            return {"ok": False, "error": "登录已失效", "requires_login": True, "status": 401}
+        store = _load_store()
+        invite = next(
+            (
+                item
+                for item in store.get("direct_invites") or []
+                if str(item.get("invite_id") or "") == str(invite_id or "")
+            ),
+            None,
+        )
+        if not invite:
+            return {"ok": False, "error": "邀请不存在", "status": 404}
+        mine = str(invite.get("created_by") or "") == str(actor.get("id") or "")
+        if not mine and not _is_manager(actor):
+            return {"ok": False, "error": "只有邀请人或管理员能撤回", "status": 403}
+        if str(invite.get("status") or "pending") != "pending":
+            return {
+                "ok": False,
+                "error": f"邀请已处理（{invite.get('status')}）",
+                "status": 409,
+            }
+        invite["status"] = "cancelled"
+        invite["answered_at"] = _now()
+        _save_store(store)
+        return {"ok": True, "invite": _public_direct_invite(invite)}
+
+
 def create_member(
     token: str,
     username: str,
@@ -1947,6 +2277,7 @@ def list_team(token: str) -> dict:
             return {"ok": False, "error": "登录已失效", "requires_login": True}
         store = _load_store()
         _prune_invites(store)
+        _prune_direct_invites(store)
         snapshot = _team_snapshot(store)
         can_manage = _is_manager(user)
         return {
@@ -1959,5 +2290,7 @@ def list_team(token: str) -> dict:
             ]
             if can_manage
             else [],
+            # 点名邀请：刷新/重新登录时补弹，不依赖对方当时在线
+            "pending_invites": _pending_from_store(store, str(user.get("id") or "")),
             "activity": list(reversed(_ACTIVITY[-40:])),
         }
