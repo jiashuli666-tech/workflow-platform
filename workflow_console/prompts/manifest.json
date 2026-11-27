@@ -24,9 +24,9 @@
     {
       "key": "PROMPT_REAL_STORYBOARD",
       "file": "00_流程文档/01_提示词/仿真人/分镜/竖屏仿真人分镜_v6.4_时序绑定版.txt",
-      "bytes": 75515,
-      "sha256": "5570e3c50d648f3c",
-      "updated": "2026-11-27-Gemini-merge"
+      "bytes": 76210,
+      "sha256": "43cc97ac98b6b258",
+      "updated": "2026-11-27-v6.4-OS-时序⑤"
     },
     {
       "key": "PROMPT_3D_STORYBOARD_REPAIR",
