@@ -2708,6 +2708,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json(pipeline.style_upload(run_id, filename, data))
             except Exception as exc:
                 logger.exception("style upload failed")
+                # 超限/缺参路径 body 未读，先排空再回 500，否则残留体粘坏下一个请求
+                self.discard_request_body()
                 self.send_json({"ok": False, "error": str(exc)}, 500)
             return
 
@@ -2803,6 +2805,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json(pipeline.asset_gen_import(run_id, filename, data))
             except Exception as exc:
                 logger.exception("asset gen import failed")
+                # 超限/缺参路径 body 未读，先排空再回 500
+                self.discard_request_body()
                 self.send_json({"ok": False, "error": str(exc)}, 500)
             return
 
