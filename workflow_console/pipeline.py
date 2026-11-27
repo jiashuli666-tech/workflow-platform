@@ -10497,10 +10497,12 @@ def _run_stage_impl(
             staging_storyboard.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(result["output_path"], staging_storyboard)
             raw_content = staging_storyboard.read_text(encoding="utf-8")
+            # fresh 必须在成功路径上也先赋值：只有失败分支赋过值，
+            # 走成功路径时这里是 UnboundLocalError（出分镜必崩）。
+            fresh = _load(run_id) or state
             content = _normalize_storyboard_content(fresh, raw_content, ep_num)
             if content != raw_content:
                 staging_storyboard.write_text(content, encoding="utf-8")
-            fresh = _load(run_id) or state
             _set_stage(
                 fresh,
                 "storyboard",

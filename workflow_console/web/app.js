@@ -4680,7 +4680,14 @@ function startAssetPolling() {
       const jobs = data.result?.jobs?.length || 0;
       const repairs = data.result?.repair_jobs?.length || 0;
       const queued = data.result?.queue?.length || 0;
+      const stillRunning =
+        state.run?.stages?.asset_gen?.status === "running";
+      // 后端在「队列空但仍有排队的实体」时会保持 running 状态
+      //（等下一轮 poll 由 _fill_asset_slots 补位提交）。
+      // 原来只看 jobs/queue 数量，0 个就停轮询 —— 正好卡在两批之间，
+      // 用户看到的界面就再也不动了。状态还是 running 就继续轮询。
       if (!jobs && !repairs && !queued) stopAssetPolling();
+      if (stillRunning && !state.assetPollTimer) startAssetPolling();
       void refreshAssetViewerIfChanged(data.result || {});
       if (renderSignature() !== before) renderAll(false);
     } catch {}
