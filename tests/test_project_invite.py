@@ -19,6 +19,16 @@ project_org.add_member_to_projects 落项目成员。
 
 有效性：写完后做了变异检测——删掉 join 里的 add_member_to_projects
 调用，test_join_adds_member_to_projects 必须红。
+
+单跑说明
+--------
+本文件可以直接单跑（不需要外部设任何环境变量）：
+`py -3.12 -m unittest tests.test_project_invite -v` → 7 条全过。
+
+其中 test_join_failure_does_not_block_login 会故意把权限记录从 2 条删到 1 条，
+项目记录的塌方熔断（guard_shrink）会按「多个塌到 1 个」拦下——这条用例自己在
+try 里临时打开 WORKFLOW_ALLOW_STORE_SHRINK=1、finally 里还原，所以既不会撞熔断，
+也不会把这个开关漏给其它用例。
 """
 from __future__ import annotations
 
