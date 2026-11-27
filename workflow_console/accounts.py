@@ -19,6 +19,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import config
+import project_org
+import projects as projects_module
 
 
 ACCOUNTS_FILE = config.BASE / "data" / "accounts.json"
@@ -1446,6 +1448,9 @@ def _public_invite(invite: dict) -> dict:
         "remaining_uses": max(0, max_uses - uses),
         "created_at": invite.get("created_at", ""),
         "expires_at": invite.get("expires_at", ""),
+        # 项目邀请码：这个码能把人拉进哪几部剧。空 = 全工作台邀请码（旧语义）
+        "project_ids": list(invite.get("project_ids") or []),
+        "project_invite": bool(invite.get("project_ids")),
     }
 
 
@@ -1498,11 +1503,29 @@ def create_member(
         return {"ok": True, "user": _public_user(user)}
 
 
+def _normalize_project_ids(project_ids: object) -> list[str]:
+    """项目邀请码的项目列表：str 或 list，去重去空。
+
+    返回空列表表示「全工作台邀请码」（原有语义，不进任何项目）。
+    """
+    if isinstance(project_ids, str):
+        pids = [project_ids]
+    else:
+        pids = list(project_ids or [])
+    seen: list[str] = []
+    for pid in pids:
+        pid = str(pid or "").strip()
+        if pid and pid not in seen:
+            seen.append(pid)
+    return seen
+
+
 def create_invite(
     token: str,
     role: str = "editor",
     expires_hours: int = 72,
     max_uses: int = 1,
+    project_ids: object = None,
 ) -> dict:
     with _LOCK:
         actor, session = _session_user(token)
@@ -1521,6 +1544,20 @@ def create_invite(
         # 让任何人加入就能拿到管理员权限，前面两处拦截形同虚设。
         if actor.get("role") == "admin" and normalized_role == "admin":
             return {"ok": False, "error": "只有所有者可以发出管理员邀请码"}
+        # 项目邀请码：只允许把人拉进指定的剧。项目内角色沿用邀请码角色，
+        # 但项目内没有 admin/owner（定稿 9.3），admin 全局码不能绑项目。
+        pids = _normalize_project_ids(project_ids)
+        if pids and normalized_role not in ("editor", "viewer"):
+            return {"ok": False, "error": "项目邀请码的角色只能是 编辑 或 只读"}
+        if pids:
+            try:
+                projects = projects_module.load_projects()
+            except Exception:
+                projects = []
+            known = {str(p.get("id") or "") for p in projects}
+            unknown = [pid for pid in pids if pid not in known]
+            if unknown:
+                return {"ok": False, "error": f"项目不存在: {', '.join(unknown)}"}
         hours = max(1, min(int(expires_hours or 72), 168))
         uses = max(1, min(int(max_uses or 1), 20))
         code = (
@@ -1533,6 +1570,7 @@ def create_invite(
         invite = {
             "code": code,
             "role": normalized_role,
+            "project_ids": pids,
             "created_by": actor.get("id", ""),
             "created_at": _now(),
             "expires_at": datetime.fromtimestamp(expires_ts)
@@ -1610,11 +1648,43 @@ def join_with_invite(
             f"以{ROLE_LABELS.get(invited_role, '成员')}身份加入了 {team_name}",
         )
         _publish("team", _team_snapshot(store))
+
+        # 项目邀请码：把新成员加进码上指定的剧。项目邀请码的全局角色语义
+        # 仍然生效（账号本身的全局权限），项目级角色是附加授权——
+        # 一个人可以是全局 editor，但只在被拉进的那部剧里有 editor 权限。
+        project_membership = {"added": [], "failed": []}
+        invited_projects = [
+            str(pid or "").strip()
+            for pid in (invite.get("project_ids") or [])
+            if str(pid or "").strip()
+        ]
+        if invited_projects:
+            try:
+                added = project_org.add_member_to_projects(
+                    invited_projects,
+                    user["id"],
+                    role=invited_role if invited_role in ("editor", "viewer") else "viewer",
+                    actor_id=str(invite.get("created_by") or ""),
+                    actor_role="owner",
+                    added_by=str(invite.get("created_by") or ""),
+                )
+                # add_member_to_projects 返回 {added: [...], failed: [...]} 结构
+                if isinstance(added, dict):
+                    project_membership["added"] = list(added.get("added") or [])
+                    project_membership["failed"] = list(added.get("failed") or [])
+            except Exception as exc:  # 全局身份已建成，项目成员失败不阻断登录
+                project_membership["failed"].append({"error": str(exc)})
+            _record_activity(
+                user,
+                "project_joined",
+                "通过项目邀请码加入了 %d 部剧" % len(project_membership["added"]),
+            )
         return {
             "ok": True,
             "user": _public_user(user, phone_full=True),
             "session": session,
             "requires_login": False,
+            "project_membership": project_membership,
         }
 
 

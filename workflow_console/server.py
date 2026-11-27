@@ -1445,12 +1445,16 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/team/invite":
             try:
                 payload = self.read_json_body()
+                # project_ids: 单个 id 或数组；空 = 全工作台码（旧语义）。
+                # 有值时 create_invite 会校验角色只能是 editor/viewer、
+                # 项目必须存在，join 时自动把新人登记进这些项目。
                 self.send_json(
                     accounts.create_invite(
                         self.session_token(parsed),
                         payload.get("role", "editor"),
                         int(payload.get("expires_hours", 72) or 72),
                         int(payload.get("max_uses", 1) or 1),
+                        payload.get("project_ids"),
                     )
                 )
             except Exception as exc:
