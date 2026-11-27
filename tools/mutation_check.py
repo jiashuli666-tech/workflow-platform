@@ -85,6 +85,14 @@ MUTATIONS = [
         "test": "tests.test_sandbox_gate",
         "why": "沙箱里 apply 会返回成功，看起来跑通了、实际生产库一个字节没动",
     },
+    {
+        "name": "权限表跨进程写锁失效（filelock 被跳过）",
+        "file": "workflow_console/project_org.py",
+        "old": '        return FileLock(str(str(PROJECT_MEMBERS_FILE) + ".lock"), timeout=FILE_LOCK_TIMEOUT)',
+        "new": "        return None",
+        "test": "tests.test_project_org_lock",
+        "why": "服务与命令行脚本同时改权限表会各自 read-modify-write，后写的整份覆盖，成员名单丢人",
+    },
 ]
 
 
