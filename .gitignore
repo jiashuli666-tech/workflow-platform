@@ -37,6 +37,8 @@ workflow_console/data/device_agent_token.txt
 workflow_console/data/storyboard_learning_*.json
 # 程序运行时会自动改写的状态文件（含本机主机名、内网 IP、学习样本）
 workflow_console/data/devices.json
+# 项目级权限存储：运行时数据（各机器自己的成员关系），同 devices.json 不入库
+workflow_console/data/project_members.json
 workflow_console/data/storyboard_learning.json
 workflow_console/data/style_presets.json
 _C盘数据/
