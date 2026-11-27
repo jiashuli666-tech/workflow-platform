@@ -576,15 +576,32 @@ class Handler(SimpleHTTPRequestHandler):
         """当前登录用户。未开鉴权时返回空身份（等价放行）。"""
         return getattr(self, "_actor", None) or {}
 
-    def project_gate(self, project_id: str, write: bool = False) -> bool:
-        """项目级权限闸。通过返回 True；被拒时已经写好响应，调用方直接 return。
+    def check_any_access(self, ident: str, write: bool = False) -> bool:
+        """请求里的 id 可能是 run_id，也可能是 project_id，两种都认，然后判权。
 
-        语义由 project_org.require 决定：
-          404 = 这个人不该知道这个项目存在（不暴露存在性）
-          403 = 是成员但角色不够（只读要写）
+        只认 run 的话，/api/projects/open 这类按 project_id 打开目录的接口
+        会整个漏过去（OpenCode 用工具核出来的）。
+
+        这里是唯一的判定出口，直接调 project_org.require —— 中间再套一层
+        转发会让 tools/check_project_gate.py 看不出闸挂在哪（它只跟一层调用）。
         """
-        if not config.REQUIRE_AUTH:
+        if not ident or not config.REQUIRE_AUTH:
             return True
+
+        mapping = run_project_map()
+        if ident in mapping:
+            project_id = mapping[ident]
+            if not project_id:
+                # 迁移匹配不上的 run（测试脏数据）：只有全局 owner/admin 能碰
+                if self.actor().get("role") in {"owner", "admin"}:
+                    return True
+                self.send_json({"ok": False, "error": "项目不存在"}, 404)
+                return False
+        elif projects.get_project(ident):
+            project_id = ident
+        else:
+            return True  # 既不是 run 也不是项目，交给具体路由
+
         actor = self.actor()
         try:
             project_org.require(
@@ -602,43 +619,41 @@ class Handler(SimpleHTTPRequestHandler):
             return False
 
     def gate_run_by_query(self, parsed) -> bool:
-        """统一闸：请求带 id、且这个 id 是已知 run 时，按项目权限判。
+        """query 里的 id 是不是一个已知 run 或项目，是就判权。
 
-        为什么不维护那 86 条路由清单：清单会漂移，以后新增接口就漏一个。
-        这里只认「id 是不是一个已知 run」——是就判权，不是就交给具体路由。
-        新增的 run 接口自动被覆盖，不用回来补表。
-
-        未关联项目的 run（迁移匹配不上的测试脏数据）只有全局 owner/admin 能碰。
+        GET 全部走这里；POST 里两个上传接口（style/upload、asset_gen/import）
+        的 run_id 也在 query 里，同一个闸能覆盖。
         """
         if not config.REQUIRE_AUTH:
             return True
         rid = (parse_qs(parsed.query).get("id") or [""])[0].strip()
         if not rid:
             return True
-        mapping = run_project_map()
-        if rid not in mapping:
-            return True  # 不是 run_id（project_id / style_id 等），交给具体路由
+        return self.check_any_access(rid, write=(self.command == "POST"))
 
-        actor = self.actor()
-        role = actor.get("role", "")
-        user_id = actor.get("user_id", "")
-        pid = mapping[rid]
+    def gate_run_by_body(self, parsed) -> bool:
+        """POST 版闸：从 JSON body 取 id / run_id / project_id。
 
-        if not pid:
-            if role in {"owner", "admin"}:
-                return True
-            self.send_json({"ok": False, "error": "项目不存在"}, 404)
-            return False
-
-        try:
-            project_org.require(user_id, pid, role, write=False)
+        只对 application/json 预读：三个上传接口（pipeline/upload、
+        style/upload、asset_gen/import）是二进制流，预读会把它们的数据吃光。
+        """
+        if not config.REQUIRE_AUTH:
             return True
-        except project_org.ProjectAccessError as exc:
-            self.send_json(
-                {"ok": False, "error": getattr(exc, "message", "无权限")},
-                int(getattr(exc, "status", 404) or 404),
-            )
-            return False
+        ctype = str(self.headers.get("Content-Type", "") or "").lower()
+        if "application/json" not in ctype:
+            return True
+        try:
+            payload = self.read_json_body()
+        except Exception:
+            return True  # body 不是合法 JSON，交给具体分支去报错
+        if not isinstance(payload, dict):
+            return True
+        rid = str(
+            payload.get("id") or payload.get("run_id") or payload.get("project_id") or ""
+        ).strip()
+        if not rid:
+            return True
+        return self.check_any_access(rid, write=True)
 
     def request_device(self) -> dict:
         return {
@@ -704,8 +719,19 @@ class Handler(SimpleHTTPRequestHandler):
             accounts.unsubscribe_events(subscriber)
 
     def read_json_body(self) -> dict:
-        length = int(self.headers.get("Content-Length", "0"))
-        return json.loads(self.rfile.read(length).decode("utf-8"))
+        """读 JSON body，同一个请求只读一次。
+
+        do_POST 的统一闸需要先看 body 里的 id，而下游 90 处分支又各自调它。
+        不缓存的话第二次读到的是空流——所以这里读到就存下来复用。
+        """
+        cached = getattr(self, "_payload", None)
+        if cached is not None:
+            return cached
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        raw = self.rfile.read(length) if length > 0 else b""
+        payload = json.loads(raw.decode("utf-8")) if raw else {}
+        self._payload = payload
+        return payload
 
     def do_GET(self) -> None:
         parsed = normalize_api_path(urlparse(self.path))
@@ -1224,6 +1250,12 @@ class Handler(SimpleHTTPRequestHandler):
         parsed = normalize_api_path(urlparse(self.path))
         pipeline.set_actor(self.request_actor(parsed))
         if not self.require_cloud_auth(parsed):
+            return
+        # 项目级闸：query 里的 id 和 JSON body 里的 id 各查一次。
+        # 66 个 POST 接口从 body 取 run_id，只挂在 do_GET 上等于没挂。
+        if not self.gate_run_by_query(parsed):
+            return
+        if not self.gate_run_by_body(parsed):
             return
         if parsed.path == "/api/account/bootstrap":
             try:

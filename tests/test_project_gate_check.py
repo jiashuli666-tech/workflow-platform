@@ -205,21 +205,21 @@ class H:
         self.assertFalse(info["get"] or info["post"])
 
     def test_real_server_post_gate_state(self) -> None:
-        """真 server.py：POST 挂没挂闸，如实断言。
+        """真 server.py：POST 必须挂闸。
 
-        2026-11-27 16:10 实测：GET 被拦 404，POST 用 body 的 run_id 返回 200 + 数据
-        （POST /api/voice/status 拿到了 private 项目的完整 state）。
-        修好 POST 挂闸后，把这条改成 assertTrue(info["post"])。
+        2026-11-27 16:10 实测过漏洞：GET 被拦 404，POST 用 body 的 run_id 却
+        返回 200 + 完整数据（POST /api/voice/status 拿到了 private 项目的 state）。
+        当时这条断言写成 assertFalse，用来锁住「缺陷还在」这个事实——修好后
+        它会红，提醒把断言反过来。
+
+        现在闸补上了（check_any_access 直接调 project_org.require，do_GET 和
+        do_POST 都挂），断言翻成 assertTrue：以后谁把 POST 的闸拆了，立刻红。
         """
         source = G.SERVER.read_text(encoding="utf-8")
         info = G.gate_coverage(source)
         self.assertGreater(info["body_route_count"], 50, "从 body 取 id 的接口应该很多")
-        # 当前事实：POST 未挂闸。这条绿 = 漏洞仍在，工具能看见。
-        # 修好后它会红，提醒把断言反过来——避免「修好了但没人知道」。
-        self.assertFalse(
-            info["post"],
-            "do_POST 现在挂了项目闸——好事！请把这条断言改成 assertTrue(info['post'])",
-        )
+        self.assertTrue(info["post"], "do_POST 没挂项目闸——66 个接口可绕过权限")
+        self.assertTrue(info["reads_body"], "POST 闸必须读 body 才能拿到自带 run_id 的接口")
 
 
 class RealServerTest(unittest.TestCase):
