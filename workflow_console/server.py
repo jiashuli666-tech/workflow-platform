@@ -2520,6 +2520,23 @@ def main() -> int:
         print(msg)
         logger.warning(msg)
 
+    # 局域网自动发现：同网客户端广播一次就能找到这台工作台，不用手填 IP。
+    # 启动失败只降级（发现不可用），不影响 HTTP 服务。
+    if bool(config.CONFIG.get("discovery", {}).get("enabled", True)):
+        try:
+            import discovery as discovery_module
+
+            discovery_module.DiscoveryResponder(
+                http_port=args.port,
+                lan_ip=lan_ip() or "",
+                name=socket.gethostname(),
+                host="0.0.0.0" if args.host in {"0.0.0.0", "::"} else args.host,
+                version=build_info.one_line(),
+                on_log=lambda message: logger.info("discovery: %s", message),
+            ).start()
+        except Exception:
+            logger.exception("discovery 启动失败，已跳过")
+
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     url = f"http://{display_host}:{args.port}/"
     print(f"工作流总控台：{url}")
