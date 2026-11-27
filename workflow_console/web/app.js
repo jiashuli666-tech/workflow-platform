@@ -967,6 +967,140 @@ function projectBadge(project) {
   return "";
 }
 
+// ===== M3：项目卡片上的「设为私密」+「邀请进项目」=====
+// 后端契约（OpenCode 17:27 抽的实表，别按定稿的"统一 pid"写）：
+//   GET  /api/project/members?pid=            （query）
+//   POST /api/project/visibility              （body: project_id + visibility）
+//   POST /api/project/invite → /api/team/invite（body: project_ids + role/有效期/次数）
+
+function currentProjectMeta() {
+  const run = state.run || state.runs.find((item) => item.id === state.runId);
+  if (!run) return null;
+  return {
+    projectId: String(run.project_id || ""),
+    myRole: String(run.my_role || ""),
+    visibility: String(run.visibility || ""),
+  };
+}
+
+function canManageCurrentProject() {
+  const meta = currentProjectMeta();
+  return Boolean(meta && (meta.myRole === "owner" || state.account?.role === "owner" || state.account?.role === "admin"));
+}
+
+function renderProjectCollab() {
+  const wrap = $("project-collab");
+  if (!wrap) return;
+  const meta = currentProjectMeta();
+  const toggle = $("project-visibility-toggle");
+  const show = Boolean(meta && meta.projectId && canManageCurrentProject());
+  wrap.classList.toggle("hidden", !show);
+  if (!show || !toggle) return;
+  const isPrivate = meta.visibility === "private";
+  toggle.textContent = isPrivate ? "设为团队可见" : "设为私密";
+  toggle.title = isPrivate
+    ? "现在只有成员能看这部剧；点一下恢复全员可见"
+    : "现在所有登录成员都能看这部剧；点一下只保留成员可见";
+}
+
+async function toggleProjectVisibility() {
+  const meta = currentProjectMeta();
+  if (!meta?.projectId) return;
+  const goingPrivate = meta.visibility !== "private";
+  const label = goingPrivate ? "设为私密" : "恢复团队可见";
+  const detail = goingPrivate
+    ? "没被邀请进这部剧的人会立刻看不到它（项目还在，随时可恢复）。"
+    : "所有登录成员都会重新看到这部剧。";
+  if (!window.confirm(`${label}？\n${detail}`)) return;
+  try {
+    const data = await apiJson("/api/project/visibility", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project_id: meta.projectId,
+        visibility: goingPrivate ? "private" : "team",
+      }),
+    });
+    if (!data.ok) throw new Error(data.error || "操作失败");
+    const run = state.runs.find((item) => item.id === state.runId);
+    if (run) run.visibility = goingPrivate ? "private" : "team";
+    renderProjectCollab();
+    toast(goingPrivate ? "已设为私密" : "已恢复团队可见");
+  } catch (error) {
+    toast(`操作失败：${error.message}`);
+  }
+}
+
+function renderProjectInviteMembers(data) {
+  const list = $("team-invite-members");
+  if (!list) return;
+  const rows = Array.isArray(data.members) ? data.members : [];
+  list.innerHTML = rows
+    .map(
+      (member) => `<div class="team-member${member.online ? " online" : ""}">
+        <span class="team-avatar" style="background:${escapeHtml(member.avatar_color || "#72867a")}">${escapeHtml(member.display_name?.slice(0, 1) || "成")}</span>
+        <span class="team-main"><b>${escapeHtml(member.display_name)}</b>
+        <small>${member.online ? "在线" : "离线"}${member.is_owner ? " · 项目创建者" : ""}</small></span>
+        <span class="team-role">${escapeHtml(member.role === "owner" ? "所有者" : member.role === "editor" ? "编辑" : "只读")}</span>
+      </div>`
+    )
+    .join("");
+}
+
+async function openProjectInvite() {
+  const meta = currentProjectMeta();
+  if (!meta?.projectId) return;
+  const modal = $("project-invite-modal");
+  if (!modal) return;
+  $("project-invite-status").textContent = "";
+  $("project-invite-result").innerHTML = "";
+  modal.classList.remove("hidden");
+  try {
+    const data = await apiJson(
+      `/api/project/members?pid=${encodeURIComponent(meta.projectId)}`
+    );
+    if (!data.ok) throw new Error(data.error || "读取失败");
+    $("project-invite-visibility").textContent =
+      data.visibility === "private" ? "仅成员可见" : "团队可见";
+    renderProjectInviteMembers(data);
+  } catch (error) {
+    $("project-invite-status").textContent = error.message;
+  }
+}
+
+async function createProjectInviteCode() {
+  const meta = currentProjectMeta();
+  const status = $("project-invite-status");
+  if (!meta?.projectId || !status) return;
+  const role = $("project-invite-role")?.value || "editor";
+  const hours = Number($("project-invite-hours")?.value) || 72;
+  const uses = Number($("project-invite-uses")?.value) || 1;
+  status.textContent = "生成中…";
+  try {
+    const data = await apiJson("/api/team/invite", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        role,
+        expires_hours: hours,
+        max_uses: uses,
+        project_ids: [meta.projectId],
+      }),
+    });
+    if (!data.ok) throw new Error(data.error || "生成失败");
+    const code = data.invite?.code || "";
+    $("project-invite-result").innerHTML = `<code>${escapeHtml(code)}</code>`;
+    try {
+      await navigator.clipboard.writeText(code);
+      status.textContent = "已复制";
+    } catch {
+      status.textContent = "请手动复制";
+    }
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
 function renderEnvCheck(data) {
   const list = $("env-check-list");
   const summary = $("env-check-summary");
@@ -1453,6 +1587,8 @@ function renderProjectTrigger() {
   $("project-trigger-title").textContent = run?.drama || "剧名";
   button.disabled = !state.runs.length;
   button.title = run ? `${run.drama || "未命名"} · ${styleLabel(run)}` : "选择项目";
+  // M3：项目卡片上的「设为私密」+「邀请」只对有管理权的人出现
+  renderProjectCollab();
 }
 
 function renderProjectMenu() {
@@ -7835,6 +7971,7 @@ async function loadRuns(preferredId = null) {
       if (project) {
         run.my_role = project.my_role || "";
         run.owner_id = project.owner_id || "";
+        run.visibility = project.visibility || "";
         run.members = Array.isArray(project.members) ? project.members : [];
       }
     }
@@ -10743,6 +10880,15 @@ $("team-members").addEventListener("change", (event) => {
 $("team-members").addEventListener("click", (event) => {
   const button = event.target.closest("[data-team-remove]");
   if (button) void removeTeamMember(button.dataset.teamRemove);
+});
+$("project-visibility-toggle").addEventListener("click", () => {
+  void toggleProjectVisibility();
+});
+$("project-invite-open").addEventListener("click", () => {
+  void openProjectInvite();
+});
+$("project-invite-create").addEventListener("click", () => {
+  void createProjectInviteCode();
 });
 $("device-list").addEventListener("click", (event) => {
   const target = event.target.closest("[data-device-open]");

@@ -1757,6 +1757,35 @@ body {
   white-space: nowrap;
 }
 
+/* ===== 项目卡片上的协同入口（M3）===== */
+.project-collab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+}
+
+.project-collab.hidden {
+  display: none;
+}
+
+.project-collab-btn {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 80%, var(--bg));
+  color: var(--text);
+  font: inherit;
+  font-size: 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.project-collab-btn:hover {
+  border-color: var(--soft);
+  color: var(--text);
+}
+
 .background-run-bar {
   display: flex;
   align-items: center;

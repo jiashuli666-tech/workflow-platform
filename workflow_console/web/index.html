@@ -15,7 +15,7 @@
       }
     } catch {}
   </script>
-  <link rel="stylesheet" href="style.css?v=20261127g">
+  <link rel="stylesheet" href="style.css?v=20261127h">
 </head>
 <body>
   <div class="app">
@@ -28,6 +28,12 @@
             <span id="project-trigger-title">剧名</span>
             <span class="project-trigger-chevron">⌄</span>
           </button>
+          <!-- 不能放进 project-trigger：button 里套 button 会被浏览器拆到外面，
+               hidden 也会失效（OpenCode 用 Chrome 实测过）。 -->
+          <span id="project-collab" class="project-collab hidden">
+            <button id="project-visibility-toggle" class="project-collab-btn" type="button" title="切换这部剧对所有成员可见/仅成员可见">设为私密</button>
+            <button id="project-invite-open" class="project-collab-btn" type="button">邀请</button>
+          </span>
           <div id="project-menu" class="project-menu hidden" role="menu">
             <div id="project-menu-list" class="project-menu-list"></div>
             <button id="project-menu-recovery" class="project-menu-recovery" type="button">
@@ -198,6 +204,58 @@
   </div>
 
   <div id="drop-overlay" class="drop-overlay">松开以添加剧本</div>
+
+  <div id="project-invite-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card account-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">邀请进这部剧</div>
+          <div class="modal-sub" id="project-invite-visibility">团队可见</div>
+        </div>
+        <button class="modal-close" type="button" data-close="project-invite-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="account-section">
+        <div class="account-section-title-row">
+          <div class="account-section-title">当前成员</div>
+        </div>
+        <div id="team-invite-members" class="team-members"></div>
+      </div>
+      <div class="account-section">
+        <div class="account-section-title-row">
+          <div class="account-section-title">生成这部剧的邀请码</div>
+        </div>
+        <div class="form-grid team-invite-grid">
+          <label class="field">
+            <span>权限</span>
+            <select id="project-invite-role">
+              <option value="editor">编辑（可执行工序）</option>
+              <option value="viewer">只读</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>有效期（小时，1–168）</span>
+            <input id="project-invite-hours" type="number" min="1" max="168" value="72">
+          </label>
+          <label class="field">
+            <span>可用次数（1–20）</span>
+            <input id="project-invite-uses" type="number" min="1" max="20" value="1">
+          </label>
+        </div>
+        <div class="account-inline-actions">
+          <span id="project-invite-status" class="style-status"></span>
+          <button id="project-invite-create" class="btn primary" type="button">生成邀请码</button>
+        </div>
+        <div id="project-invite-result" class="team-invite-result"></div>
+        <div class="account-section-note">
+          凭码加入的人只进这一部剧，看不到你的其它项目；码可设定有效期和可用次数。
+        </div>
+      </div>
+      <div class="modal-actions">
+        <span class="spacer"></span>
+        <button class="btn" type="button" data-close="project-invite-modal">关闭</button>
+      </div>
+    </div>
+  </div>
 
   <div id="upload-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
@@ -1016,6 +1074,6 @@
   <input id="asset-import-input" type="file" accept="image/*" multiple hidden>
 
   <div id="toast" class="toast"></div>
-<script src="app.js?v=20261127g"></script>
+<script src="app.js?v=20261127h"></script>
 </body>
 </html>
