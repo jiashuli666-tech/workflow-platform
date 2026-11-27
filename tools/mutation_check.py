@@ -93,6 +93,14 @@ MUTATIONS = [
         "test": "tests.test_project_org_lock",
         "why": "服务与命令行脚本同时改权限表会各自 read-modify-write，后写的整份覆盖，成员名单丢人",
     },
+    {
+        "name": "权限记录塌方熔断被跳过",
+        "file": "workflow_console/project_org.py",
+        "old": "    if guard_shrink is not None:",
+        "new": "    if False and guard_shrink is not None:",
+        "test": "tests.test_project_org_guard",
+        "why": "整份权限表被测试夹具覆盖时没人拦，7 个项目关系静默清零（今天三次事故的形状）",
+    },
 ]
 
 

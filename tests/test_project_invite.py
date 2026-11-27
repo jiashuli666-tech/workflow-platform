@@ -23,6 +23,7 @@ project_org.add_member_to_projects 落项目成员。
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -213,6 +214,11 @@ class ProjectInviteTest(unittest.TestCase):
         # 真正能制造失败的是把权限记录里的项目记录删掉——
         # join 的兜底路径必须把失败记进 project_membership 而不是吞掉。
         saved_record = project_org.describe("proj_dongwu")
+        # 这里要故意把权限记录从 2 条删到 1 条。项目记录塌方熔断（guard_shrink）
+        # 会把 2->1 拦下来——这正是它的职责，所以这里显式开一次紧急放行，
+        # 退出时还原，别让这个开关漏到其它用例。
+        old_escape = os.environ.get("WORKFLOW_ALLOW_STORE_SHRINK")
+        os.environ["WORKFLOW_ALLOW_STORE_SHRINK"] = "1"
         try:
             store = project_org.load_store()
             store["projects"].pop("proj_dongwu", None)
@@ -229,6 +235,10 @@ class ProjectInviteTest(unittest.TestCase):
             if "proj_dongwu" not in store["projects"]:
                 store["projects"]["proj_dongwu"] = saved_record
                 project_org._persist(store)
+            if old_escape is None:
+                os.environ.pop("WORKFLOW_ALLOW_STORE_SHRINK", None)
+            else:
+                os.environ["WORKFLOW_ALLOW_STORE_SHRINK"] = old_escape
 
     def test_workspace_invite_unchanged(self) -> None:
         r = accounts.create_invite(OWNER_TOKEN, role="editor")

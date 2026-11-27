@@ -36,6 +36,11 @@ from pathlib import Path
 
 import config
 
+try:
+    from guard import guard_shrink  # 落盘前的塌方熔断（CodeBuddy 的独立模块）
+except Exception:  # 精简打包环境没有 guard.py 时降级，但不能让权限模块 import 失败
+    guard_shrink = None
+
 
 log = logging.getLogger("project_org")
 
@@ -184,8 +189,31 @@ def load_store() -> dict:
     return _normalize(payload)
 
 
+def _records_on_disk() -> int:
+    """盘上现有项目记录数。读不到（文件不存在）按 0——那说明是首次写，不算塌方。"""
+    path = Path(PROJECT_MEMBERS_FILE)
+    if not path.is_file():
+        return 0
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return 0
+    return len((payload.get("projects") or {}))
+
+
 def _persist(store: dict) -> None:
-    """原子写 + 自动 .bak，与 accounts 同风格：先备份再写临时文件再 rename。"""
+    """原子写 + 自动 .bak，与 accounts 同风格：先备份再写临时文件再 rename。
+
+    落盘前先过一道塌方熔断：项目记录数突然塌到 0 或从多个掉到 1，直接拒绝。
+    今天三次丢数据的形状都是「整份被别的数据覆盖」，不是正常删减。
+    """
+    normalized = _normalize(store)
+    if guard_shrink is not None:
+        guard_shrink(
+            "project_members.json",
+            _records_on_disk(),
+            len(normalized.get("projects") or {}),
+        )
     path = Path(PROJECT_MEMBERS_FILE)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_file():
