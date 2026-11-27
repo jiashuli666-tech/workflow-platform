@@ -6,6 +6,31 @@
 
 `D:\我的文件\AI模型工作区\workflow\workflow_platform`
 
+## 下载安装（只想用、不想构建的看这里）
+
+最新安装包挂在 GitHub Release 上，**不需要 clone 源码，也不需要装 Python**：
+
+**下载页**：<https://github.com/jiashuli666-tech/workflow-platform/releases/latest>
+
+| 文件 | 大小 | SHA256 |
+| --- | --- | --- |
+| `WorkFlowWorkbenchSetup.exe` | 95.81 MB（100,462,450 字节） | `ca968acebc66e5f1119b60af94c47785c46abcb380140fdcc2ca5d08128bbd86` |
+
+**安装步骤**
+
+1. 打开下载页，下载 `WorkFlowWorkbenchSetup.exe`
+2. 双击运行，按提示完成安装
+3. 从桌面快捷方式启动；**首次启动需要登录一次**
+4. 打开后如果界面还是旧的，按 `Ctrl+Shift+R` 强刷
+
+> Windows SmartScreen 可能提示「未知发布者」：点「更多信息」→「仍要运行」。安装包未做代码签名，属正常现象。
+>
+> 仓库当前为**私有**，下载 Release 需要具有该仓库的读权限。需要让仓库外的人直接下载，得先把仓库转为公开。
+
+**环境要求**：Windows 10 / 11 x64。
+
+下面的内容是给开发和构建的人看的。
+
 ## 目录结构
 
 | 路径 | 用途 | 是否直接修改 |
