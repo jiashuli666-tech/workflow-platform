@@ -8559,3 +8559,28 @@ body {
 :root[data-theme="dark"] body {
   background: var(--color-app-bg) !important;
 }
+
+/* ===== B2 追加：暗色玻璃残留修复（登录态实测发现菜单不可读） =====
+   三处硬编码 rgba(31,31,36,.84) + blur(36px) 是改版前半透明玻璃底，
+   下层文字透上来。覆盖为实底面板色；玻璃模糊统一关闭。 */
+:root[data-theme="dark"] .project-menu,
+:root[data-theme="dark"] .popover,
+:root[data-theme="dark"] .agent-popover,
+:root[data-theme="dark"] .modal-card {
+  background: var(--color-glass-panel-strong);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: 0 30px 86px rgba(0, 0, 0, 0.58);
+}
+
+/* ===== B3 追加：选中态旧蓝与输入条胶囊（登录态第二轮实测发现） ===== */
+:root[data-theme="dark"] .project-menu-item:hover,
+:root[data-theme="dark"] .project-menu-item.active {
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+}
+
+/* 聊天输入条：胶囊 24px → 专业工具 8px（明暗同改） */
+.composer,
+.composer-pill {
+  border-radius: 8px;
+}
