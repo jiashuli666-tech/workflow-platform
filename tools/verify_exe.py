@@ -116,7 +116,13 @@ def window_color_stats(hwnd: int) -> tuple[float, int, int] | None:
             return None
         top = max(counts.values())
         total = sum(counts.values())
-        return (top / total, w, h)
+        # 第四个值：采样到的颜色种类数。
+        # 2026-11-28 加这个是因为「内容丰富度」在登录页场景下失真：
+        # 未登录只画一个登录框，非背景色占比只有 5.4%，而判定线是 5%——
+        # 只高 0.4 个百分点，等于白屏也快能溜过去了。
+        # 白屏/纯色只有一两种颜色，真正画出来的页面（哪怕只有一个登录框）
+        # 有边框、文字、按钮、阴影，颜色种类是几十。
+        return (top / total, w, h, len(counts))
     finally:
         gdi32.DeleteObject(bmp)
         gdi32.DeleteDC(mdc)
@@ -192,24 +198,39 @@ def main() -> int:
 
         # 给它一点时间把页面画完，然后连续测几次，取最好的一次
         best = 0.0
+        best_colors = 0
         size = (0, 0)
         for _ in range(6):
             time.sleep(2)
             stats = window_color_stats(hwnd)
             if stats:
-                ratio, w, h = stats
+                ratio, w, h, ncolors = stats
                 size = (w, h)
-                best = max(best, 1.0 - ratio)  # 主色占比越低说明内容越丰富
-            if best >= 0.05:
+                if 1.0 - ratio > best:
+                    best = 1.0 - ratio
+                    best_colors = ncolors
+            if best >= 0.05 and best_colors >= 12:
                 break
 
         if not size[0]:
             print("失败：窗口存在但抓不到内容")
             return 1
 
-        print(f"窗口尺寸 {size[0]}x{size[1]}，内容丰富度 {best:.1%}")
+        print(
+            f"窗口尺寸 {size[0]}x{size[1]}，内容丰富度 {best:.1%}，"
+            f"颜色种类 {best_colors}"
+        )
         if best < 0.05:
             print("失败：窗口基本是纯色，页面没渲染出来（白屏/黑屏）")
+            return 1
+        if best_colors < 8:
+            # 只画了背景、没画内容：颜色种类会少得可怜。
+            # 这一条专门补「内容丰富度刚好压线」的情况 —— 5.4% 过 5% 的线，
+            # 但一个真页面（哪怕只有登录框）颜色种类远超 8。
+            print(
+                f"失败：窗口只有 {best_colors} 种颜色，页面内容几乎是空的"
+                f"（只画了背景？）"
+            )
             return 1
 
         print("通过：界面正常渲染")
