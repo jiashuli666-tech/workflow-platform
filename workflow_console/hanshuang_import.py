@@ -57,6 +57,31 @@ if getattr(config, "_SANDBOX_MODE", False):
     WORKS_ROOT = _SANDBOX_ROOT / "Works"
     BACKUP_ROOT = _SANDBOX_ROOT / "_备份" / "寒霜"
     LOG_PATH = _SANDBOX_ROOT / "hanshuang_import.jsonl"
+
+
+def _sandbox_write_refused(op: str) -> dict:
+    """沙箱模式下的写操作统一拒绝。
+
+    为什么不用「占位目录不存在」当唯一防线：hanshuang_import 里有 7 处
+    mkdir(parents=True, exist_ok=True)，跑一次写日志就把占位目录建出来，
+    之后 sqlite3.connect 能正常建库 —— 物理闸门会被自己的 mkdir 打开
+    （CodeBuddy 实证、Gemini 复现确认）。
+
+    所以沙箱下的语义是明确的：**写操作一律拒绝**。这不会写生产库
+    （路径仍在 TEMP 占位里），但也不会假装成功 —— 假成功比失败更危险，
+    它让人以为整条链路真的跑通了。
+
+    只读操作（预检、校验、catalog）不受影响，沙箱里照常可用。
+    """
+    return {
+        "ok": False,
+        "error": (
+            f"沙箱模式（WORKFLOW_SANDBOX=1）：{op} 是写操作，已拒绝执行。"
+            "沙箱只用于验证流程，不写真实寒霜库；"
+            "要真实写入请在非沙箱环境（生产服务）下执行。"
+        ),
+        "sandbox_refused": True,
+    }
 ASSET_API = "http://hanshuang.xgdr.cc/api"
 ASSET_CREDENTIAL_SCRIPT = Path(
     os.environ.get("WORKFLOW_HANSHUANG_IMPORT_SCRIPT", "").strip()
@@ -907,6 +932,8 @@ def import_storyboards(
     db_path: Path | None = None,
     works_root: Path | None = None,
 ) -> dict:
+    if apply and getattr(config, "_SANDBOX_MODE", False):
+        return _sandbox_write_refused("寒霜分镜落库(apply)")
     state = _load_run(run_id)
     if not state:
         return {"ok": False, "error": "流水线不存在"}
@@ -1996,6 +2023,8 @@ def import_assets(
     works_root: Path | None = None,
     require_all_groups: bool = True,
 ) -> dict:
+    if apply and getattr(config, "_SANDBOX_MODE", False):
+        return _sandbox_write_refused("寒霜资产导入(apply)")
     state = _load_run(run_id)
     if not state:
         return {"ok": False, "error": "流水线不存在"}

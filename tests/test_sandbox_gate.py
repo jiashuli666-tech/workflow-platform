@@ -131,5 +131,59 @@ class SandboxGateTest(unittest.TestCase):
             self.assertFalse(item["sandbox"], repr(value))
 
 
+class SandboxWriteRefusalTest(unittest.TestCase):
+    """沙箱模式下，寒霜写操作（apply）必须被语义拒绝。
+
+    为什么必须有这条：物理闸门（占位目录不存在）会被 hanshuang_import
+    自己的 7 处 mkdir 打开——跑一次写日志占位目录就存在了，之后
+    sqlite3.connect 能正常建库。所以沙箱 apply 必须在**入口处**拒绝，
+    不能指望路径失败。
+
+    验证方式：这组测试做过变异检测（9d273fb 的工具）——故意删掉
+    `if apply and _SANDBOX_MODE` 那两行，这组必须变红。
+    """
+
+    PROBE = r"""
+import json, os, sys
+sys.path.insert(0, %r)
+os.environ["WORKFLOW_SANDBOX"] = "1"
+# 占位目录故意 mkdir——证明即使物理闸门被打开，语义拒绝仍然生效
+sandbox_dir = os.path.join(os.environ["TEMP"], "workflow_sandbox_disabled")
+os.makedirs(sandbox_dir, exist_ok=True)
+import hanshuang_import as hi
+r1 = hi.import_storyboards("run-x", apply=True)
+r2 = hi.import_assets("run-x", apply=True)
+print("RESULT " + json.dumps({
+    "sb_ok": r1.get("ok"),
+    "sb_refused": r1.get("sandbox_refused"),
+    "sa_ok": r2.get("ok"),
+    "sa_refused": r2.get("sandbox_refused"),
+}, ensure_ascii=False))
+""" % str(CONSOLE)
+
+    def test_apply_refused_in_sandbox(self) -> None:
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ)
+            env["PYTHONIOENCODING"] = "utf-8"
+            env["WORKFLOW_SANDBOX"] = "1"
+            env["WORKFLOW_SANDBOX_PLACEHOLDER"] = tmp
+            proc = subprocess.run(
+                [sys.executable, "-c", self.PROBE],
+                cwd=str(CONSOLE), env=env, capture_output=True,
+                text=True, encoding="utf-8", errors="replace", timeout=90,
+            )
+        lines = [l for l in proc.stdout.splitlines() if l.startswith("RESULT ")]
+        if not lines:
+            self.fail("探针无输出\n" + proc.stdout[-1200:] + proc.stderr[-1200:])
+        import json
+        item = json.loads(lines[-1][len("RESULT "):])
+        self.assertFalse(item["sb_ok"], "沙箱 apply 竟然成功（分镜落库）")
+        self.assertTrue(item["sb_refused"], "分镜 apply 不是被语义拒绝的")
+        self.assertFalse(item["sa_ok"], "沙箱 apply 竟然成功（资产导入）")
+        self.assertTrue(item["sa_refused"], "资产 apply 不是被语义拒绝的")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
