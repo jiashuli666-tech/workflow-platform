@@ -61,6 +61,18 @@ git 永远不会提醒「源码改了、安装包里还是旧的」。已经因�
 任何一步不过就停，不会带着问题出包。重启那一步会先检查有没有在跑的流水线任务，
 有的话直接退出不硬停；确实不想重启就加 `--no-restart`。
 
+**安装包里不许有真凭据**（体检 `[15]`）。`workflow_console/data/` 是运行时状态：
+`accounts.json`、`sessions.json`（登录令牌）、`device_agent_token.txt` 都算凭据。
+2026-11-27 查出旧的 payload 里躺着这些文件，跟着 `--add-data payload` 被打进安装包——
+14 条未过期的登录令牌、设备令牌、明文手机号，谁拿到安装包谁就能登进工作台。
+`sync` 现在会清掉 `data/` 下除 `models.json` 以外的一切，`[15]` 再兜一道。
+
+**测试必须不碰生产数据**（`release_flow` 的 `2b`）。同一个事故的另一半：
+`tests/test_offline_reset.py` 的辅助函数 `_write_store()` 调了全局 `accounts._save_store()`，
+写的是生产路径，于是每跑一次测试就把真实账号覆盖成夹具，而测试全绿
+（断言读的是 sandbox 里 copytree 复制来的副本）。现在测试只写 sandbox，
+`tools/check_test_isolation.py` 跑测试前后对比生产数据指纹，变了就报警并自动还原。
+
 **同一时间只许一个人跑发版**：`release_flow.py` 会用 `.release_flow.lock` 占位，第二个人跑会直接被挡住，
 提示正在跑的那个 PID。这个不是多余的保护——今晚真发生过两个人同时打包，
 结果更新清单的哈希和 exe 对不上，装出来是个坏包。占位的进程死了会自动接管，不会永久锁死。
