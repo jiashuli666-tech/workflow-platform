@@ -50,6 +50,18 @@ TOOL_ATTRS = (
     "CHECK_STORYBOARD_REAL",
 )
 
+# 提资产 / 分镜 两个模型工序用的提示词。它们原来只存在老板机器的
+# manju_workspace/00_流程文档/01_提示词 下，安装包里一份都没有——
+# 同事装上后点「提资产」会直接 FileNotFoundError（2026-11-27 查出来）。
+PROMPT_ATTRS = (
+    "PROMPT_3D_ASSET",
+    "PROMPT_REAL_ASSET",
+    "PROMPT_3D_STORYBOARD",
+    "PROMPT_REAL_STORYBOARD",
+    "PROMPT_3D_STORYBOARD_REPAIR",
+    "PROMPT_REAL_STORYBOARD_REPAIR",
+)
+
 
 def enable_utf8_console() -> None:
     try:
@@ -206,7 +218,54 @@ def main() -> int:
             print("   " + ((req.stderr or "")[-600:]))
             bad += 1
 
+        # 4) 提资产 / 分镜的提示词必须随包走
+        print("\n[4] 提资产 / 分镜的提示词是否随安装包一起走")
+        print("    这两个是模型工序，提示词文件不在包里，同事点「提资产」会直接报错")
+        prompt_probe = target / "_probe_prompts.py"
+        prompt_probe.write_text(
+            "import sys, json\n"
+            "from pathlib import Path\n"
+            "sys.path.insert(0, str(Path(__file__).resolve().parent))\n"
+            "import capabilities\n"
+            f"names = {list(PROMPT_ATTRS)!r}\n"
+            "out = {}\n"
+            "for n in names:\n"
+            "    p = getattr(capabilities, n, None)\n"
+            "    out[n] = str(p) if p else ''\n"
+            "print('RESULT:' + json.dumps(out, ensure_ascii=False))\n",
+            encoding="utf-8",
+        )
+        pres = subprocess.run(
+            [sys.executable, str(prompt_probe)], cwd=str(target),
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=180,
+        )
+        pline = next(
+            (ln for ln in (pres.stdout or "").splitlines() if ln.startswith("RESULT:")), ""
+        )
+        if not pline:
+            print("   失败：导入 capabilities 失败")
+            print("   " + (pres.stderr or "")[-1200:].replace("\n", "\n   "))
+            bad += 1
+        else:
+            ppaths = json.loads(pline[7:])
+            root_str2 = str(target.resolve()).lower()
+            for name in PROMPT_ATTRS:
+                p = ppaths.get(name, "")
+                if not p:
+                    print(f"   [缺 ] {name:26} 取不到路径")
+                    bad += 1
+                elif not p.lower().startswith(root_str2):
+                    print(f"   [外 ] {name:26} 指向安装目录之外：{p}")
+                    bad += 1
+                elif not Path(p).is_file():
+                    print(f"   [缺 ] {name:26} 文件不存在：{p}")
+                    bad += 1
+                else:
+                    print(f"   [OK ] {name:26} 在安装目录内")
+
         print()
+
         if bad:
             print(f"=== {bad} 项有问题，这个包发给同事会出问题 ===")
             return 1
