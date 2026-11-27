@@ -32,14 +32,24 @@ import config
 
 
 DB_PATH = Path(config.HANSHUANG_DB)
-WORKS_ROOT = Path(r"D:\我的文件\寒霜\Works")
+# 寒霜的工程目录和导入脚本都在工作台之外，用环境变量可以改；
+# 默认值保留开发机上的位置，这样老板这台行为完全不变。
+# 别人装到自己电脑上时寒霜通常没装，调用处会给出「寒霜未安装」的明确提示，
+# 而不是抛一个看不懂的路径异常。
+WORKS_ROOT = Path(
+    os.environ.get("WORKFLOW_HANSHUANG_WORKS", "").strip()
+    or r"D:\我的文件\寒霜\Works"
+)
 RUNS_ROOT = config.WORKSPACE / "_inbox" / "pipelines"
 BACKUP_ROOT = config.WORKSPACE / "_备份" / "寒霜"
 LOG_PATH = config.WORKSPACE / "_日志" / "hanshuang_import.jsonl"
 ASSET_API = "http://hanshuang.xgdr.cc/api"
 ASSET_CREDENTIAL_SCRIPT = Path(
-    r"D:\我的文件\AI模型工作区\workbuddy工作区\WorkBuddy工作区数据\漫剧流水线"
-    r"\.workbuddy\skills\hanshuang-asset-import\scripts\import_asset.py"
+    os.environ.get("WORKFLOW_HANSHUANG_IMPORT_SCRIPT", "").strip()
+    or (
+        r"D:\我的文件\AI模型工作区\workbuddy工作区\WorkBuddy工作区数据\漫剧流水线"
+        r"\.workbuddy\skills\hanshuang-asset-import\scripts\import_asset.py"
+    )
 )
 
 ASSET_ID = r"[A-Za-z0-9][A-Za-z0-9_\-]*"
