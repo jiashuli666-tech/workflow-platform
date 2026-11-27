@@ -101,6 +101,14 @@ MUTATIONS = [
         "test": "tests.test_project_org_guard",
         "why": "整份权限表被测试夹具覆盖时没人拦，7 个项目关系静默清零（今天三次事故的形状）",
     },
+    {
+        "name": "账号写入口不接塌方熔断",
+        "file": "workflow_console/accounts.py",
+        "old": "    if guard_shrink is not None:\n        guard_shrink(",
+        "new": "    if False:\n        guard_shrink(",
+        "test": "tests.test_guard_wiring",
+        "why": "3 个真实账号被夹具覆盖成 1 个时不会被拦（上午那次事故）",
+    },
 ]
 
 
