@@ -163,11 +163,54 @@ def main() -> int:
                 print("   " + ((run.stdout or "") + (run.stderr or "")).strip()[-800:])
                 bad += 1
 
+        # 3) 必需项：装完之后环境自检必须是绿的
+        print("\n[3] 同事装好后，环境自检的必需项能不能过")
+        shared_src = PAYLOAD.parent / "shared"
+        if shared_src.is_dir():
+            shutil.copytree(shared_src, target.parent / "shared", dirs_exist_ok=True)
+            print("   shared/ 已在安装包里，随安装一起释放")
+        else:
+            print("   [缺] 安装包里没有 shared/ —— 装完 safe_write 会缺，自检必红")
+            bad += 1
+
+        cfg_probe = target / "_probe_required.py"
+        cfg_probe.write_text(
+            "import sys, json\n"
+            "from pathlib import Path\n"
+            "sys.path.insert(0, str(Path(__file__).resolve().parent))\n"
+            "import config, server\n"
+            "r = server.build_config_check()\n"
+            "print('RESULT:' + json.dumps({'ok': r['ok'],\n"
+            "  'req': [r['required_total'] - r['required_failed'], r['required_total']],\n"
+            "  'failed': [c['name'] for c in r['checks'] if not c['optional'] and not c['ok']]},\n"
+            "  ensure_ascii=False))\n",
+            encoding="utf-8",
+        )
+        req = subprocess.run(
+            [sys.executable, str(cfg_probe)], cwd=str(target),
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=180,
+        )
+        line = next(
+            (ln for ln in (req.stdout or "").splitlines() if ln.startswith("RESULT:")), ""
+        )
+        if line:
+            info = json.loads(line[7:])
+            if info["ok"]:
+                print(f"   通过：必需 {info['req'][0]}/{info['req'][1]}，自检是绿的")
+            else:
+                print(f"   失败：必需项没全过，同事打开会看到红叉 {info['failed']}")
+                bad += 1
+        else:
+            print("   失败：跑不起来自检")
+            print("   " + ((req.stderr or "")[-600:]))
+            bad += 1
+
         print()
         if bad:
             print(f"=== {bad} 项有问题，这个包发给同事会出问题 ===")
             return 1
-        print("=== 通过：这个包在全新机器上能拆集 ===")
+        print("=== 通过：这个包在全新机器上能装、能自检、能拆集 ===")
         return 0
     finally:
         if args.keep:

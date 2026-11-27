@@ -757,6 +757,27 @@ def cmd_sync() -> int:
         print(f"清理源码已删除的残留文件：{orphans} 个")
 
     print(f"同步完成：新增 {added}，更新 {updated}，清理垃圾 {removed}")
+
+    # shared/ 必须一起进 payload。
+    # 2026-11-27 查出来：安装器只复制 payload/workflow_console，shared/ 从来没装过，
+    # 而 config.SAFE_WRITE = 安装目录/shared/safe_write.py 是「必需项」——
+    # 同事装上后自检直接红，而且流水线写文档会静默失败（_safe_write 调它）。
+    shared_src = ROOT / "shared"
+    if shared_src.is_dir():
+        shared_dst = PAYLOAD_DIR / "shared"
+        shared_dst.mkdir(parents=True, exist_ok=True)
+        n = 0
+        for p in shared_src.rglob("*"):
+            if not p.is_file() or "__pycache__" in p.parts:
+                continue
+            rel = p.relative_to(shared_src)
+            q = shared_dst / rel
+            q.parent.mkdir(parents=True, exist_ok=True)
+            if not q.exists() or sha(p) != sha(q):
+                shutil.copy2(p, q)
+                n += 1
+        print(f"shared/ 已同步：{n} 个文件更新")
+
     probs = local_module_problems(PAYLOAD)
     if probs:
         print("同步后仍有问题：")

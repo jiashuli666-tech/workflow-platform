@@ -33,6 +33,73 @@ CONFIG_FILE = CONFIG_DIR / "shell.json"
 DEFAULT_STORAGE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "WorkFlowWorkbench"
 DEFAULT_INSTALL = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Programs" / "WorkFlowWorkbench"
 
+# 这些 key 在 config.py 里是「跟着安装目录走」的，装到别的机器时要落回安装目录内
+LOCAL_KEYS = {
+    "safe_write": "shared/safe_write.py",
+    "workflows": "workflow_console/workflows.json",
+    "projects": "workflow_console/projects.json",
+    "threads": "workflow_console/data/threads",
+    "log": "logs/workflow_console.log",
+    "action_log": "logs/agent_actions.jsonl",
+    "models_file": "workflow_console/data/models.json",
+}
+
+
+def relocate_config_paths(console_dir: Path, storage: Path) -> list[str]:
+    """把 config.json 里「本机不存在」的绝对路径改成安装目录内的位置。
+
+    为什么必须做：`config.json` 是开发机的配置，业务路径写的是
+    `D:\\我的文件\\AI模型工作区\\...` 这种绝对路径。装到同事电脑上这些目录
+    不存在，流水线第一步 `RUNS_ROOT.mkdir()` 就会失败，主链路直接跑不动。
+
+    做法是「不存在的才改」：在开发机上所有路径都存在，因此什么也不改，
+    行为完全不变；在别人的机器上，缺失的路径落到安装目录/存储目录里。
+
+    返回改动了哪些 key，便于安装完成后提示用户。
+    """
+    cfg_file = console_dir / "config.json"
+    if not cfg_file.is_file():
+        return []
+    try:
+        data = json.loads(cfg_file.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    paths = data.get("paths")
+    if not isinstance(paths, dict):
+        return []
+
+    install_root = console_dir.parent
+    changed: list[str] = []
+    for key, value in list(paths.items()):
+        if key.startswith("_") or not isinstance(value, str) or not value.strip():
+            continue
+        try:
+            if Path(value).exists():
+                continue  # 本机已有，保持原样
+        except OSError:
+            pass
+        if key in LOCAL_KEYS:
+            target = install_root / LOCAL_KEYS[key]
+        else:
+            # 业务数据（workspace / manju / 剪映 / 寒霜…）落到用户选的存储目录
+            target = storage / key
+        paths[key] = str(target)
+        changed.append(key)
+
+    if changed:
+        try:
+            # 需要能写的目录先建出来，免得第一次跑流水线才失败
+            for key in ("workspace", "manju"):
+                if key in changed:
+                    Path(paths[key]).mkdir(parents=True, exist_ok=True)
+            (install_root / "logs").mkdir(parents=True, exist_ok=True)
+            cfg_file.write_text(
+                json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        except Exception:
+            return []
+    return changed
+
 
 def find_pythonw() -> str:
     candidates = [
@@ -156,6 +223,17 @@ class SetupWindow:
                 return
             self.status.configure(text="正在释放工作台文件…", fg="#9a9aa3")
             shutil.copytree(source, target)
+            # shared/ 要一起装：config.SAFE_WRITE 指向 <安装目录>/shared/safe_write.py，
+            # 流水线写文档全靠它。以前只复制 workflow_console，同事装上后自检红一片，
+            # 而且写文档会静默失败（2026-11-27 查出）。
+            shared_source = PAYLOAD_DIR / "shared"
+            if shared_source.is_dir():
+                shutil.copytree(shared_source, install_dir / "shared", dirs_exist_ok=True)
+            # config.json 里的业务路径是开发机的绝对路径（D:\我的文件\...）。
+            # 装到别人电脑上这些目录不存在，流水线第一步建运行目录就会失败。
+            # 这里把「本机不存在」的路径改成安装目录内的对应位置——
+            # 在开发机上路径都存在，所以什么也不改，行为不变。
+            relocated = relocate_config_paths(target, storage)
             if self.python_mode.get() == "download":
                 pythonw = self.download_embedded_python(install_dir)
                 if not pythonw:
@@ -199,6 +277,8 @@ class SetupWindow:
                 self.status.configure(text="安装完成；云端反馈成功", fg="#56c98a")
             else:
                 self.status.configure(text=f"安装完成；云端反馈失败：{cloud_message}", fg="#d5a750")
+            if relocated:
+                print(f"已把 {len(relocated)} 个本机不存在的路径改到安装目录：{', '.join(relocated)}")
             subprocess.Popen([str(shell)])
             self.root.after(400, self.root.destroy)
         except Exception as exc:
