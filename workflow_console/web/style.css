@@ -183,6 +183,56 @@ body {
   white-space: nowrap;
 }
 
+/* ===== 项目级协同（M3）===== */
+.pm-stack {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.pm-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  color: #fff;
+  font-size: 7px;
+  font-weight: 600;
+  opacity: 0.72;
+}
+
+.pm-avatar.on {
+  opacity: 1;
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--line));
+  box-shadow: 0 0 5px color-mix(in srgb, var(--ok) 40%, transparent);
+}
+
+.pm-avatar.pm-more {
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 7px;
+}
+
+.pm-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 72%, var(--bg));
+  color: var(--muted);
+  font-size: 8px;
+  font-weight: 500;
+  vertical-align: middle;
+}
+
+.pm-badge.owner {
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  color: var(--ok);
+}
+
 .project-menu-meta {
   color: var(--soft);
   font-size: 8px;

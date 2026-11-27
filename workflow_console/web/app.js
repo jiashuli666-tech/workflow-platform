@@ -935,6 +935,38 @@ function envCheckRow(item) {
   </div>`;
 }
 
+// ===== 项目级协同（M3 前端）=====
+// 后端按 docs/项目协同架构_20261127.md 第十节契约提供：
+// /api/projects 每项带 owner_id / my_role / members[]（含在线状态）。
+// 前端不做任何权限判断：接口没返回的项目列表里就没有，被拒按后端原文提示。
+
+function projectMemberStack(members) {
+  const rows = Array.isArray(members) ? members : [];
+  if (!rows.length) return "";
+  const shown = rows.slice(0, 4);
+  const extra = rows.length - shown.length;
+  const chips = shown
+    .map(
+      (member) =>
+        `<span class="pm-avatar${member.online ? " on" : ""}" title="${escapeHtml(
+          `${member.display_name || ""} · ${member.role_label || ""}${member.online ? " · 在线" : ""}`
+        )}" style="background:${escapeHtml(member.avatar_color || "#72867a")}">${escapeHtml(
+          member.initials || "成"
+        )}</span>`
+    )
+    .join("");
+  const more = extra > 0 ? `<span class="pm-avatar pm-more">+${extra}</span>` : "";
+  return `<span class="pm-stack">${chips}${more}</span>`;
+}
+
+function projectBadge(project) {
+  const role = String(project.my_role || "");
+  if (role === "owner") return `<span class="pm-badge owner">我创建的</span>`;
+  if (role === "editor") return `<span class="pm-badge editor">编辑</span>`;
+  if (role === "viewer") return `<span class="pm-badge viewer">只读</span>`;
+  return "";
+}
+
 function renderEnvCheck(data) {
   const list = $("env-check-list");
   const summary = $("env-check-summary");
@@ -1431,7 +1463,8 @@ function renderProjectMenu() {
       (run) => `<button class="project-menu-item${
         run.id === state.runId ? " active" : ""
       }" type="button" data-project-run="${escapeHtml(run.id)}" role="menuitem">
-        <span class="project-menu-name">${escapeHtml(run.drama || "未命名")}</span>
+<span class="project-menu-name">${escapeHtml(run.drama || "未命名")}${projectBadge(run)}</span>
+${projectMemberStack(run.members)}
         <span class="project-menu-meta">${escapeHtml(styleLabel(run))} · ${escapeHtml(
           fmtTime(run.updated_at)
         )}</span>
@@ -7778,8 +7811,32 @@ async function loadBlueprint() {
 
 async function loadRuns(preferredId = null) {
   try {
+    // 项目级协同（M1 契约第 2 条）：run 列表按项目归属过滤，
+    // 每项带 owner_id / my_role / members[]（含在线状态）。
+    // 后端落地前接口缺字段时优雅降级：按旧结构渲染，不炸。
+    let runs = [];
+    let projectsById = {};
+    try {
+      const projects = await apiJson("/api/projects");
+      for (const item of projects.items || []) {
+        if (item?.id) projectsById[item.id] = item;
+      }
+    } catch {}
     const data = await apiJson("/api/pipeline/runs");
-    state.runs = data.items || [];
+    runs = (data.items || []).filter((run) => {
+      const projectId = String(run.project_id || "");
+      if (!projectId) return true; // 未关联的历史 run：后端闸负责，前端放行
+      return Boolean(projectsById[projectId]);
+    });
+    for (const run of runs) {
+      const project = projectsById[String(run.project_id || "")];
+      if (project) {
+        run.my_role = project.my_role || "";
+        run.owner_id = project.owner_id || "";
+        run.members = project.members || [];
+      }
+    }
+    state.runs = runs;
     const remembered = localStorage.getItem("pipeline-run");
     const target =
       preferredId ||
