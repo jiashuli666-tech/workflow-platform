@@ -31,6 +31,12 @@ import projects as projects_module
 ACCOUNTS_FILE = config.BASE / "data" / "accounts.json"
 SESSIONS_FILE = config.BASE / "data" / "sessions.json"
 SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
+# 本机信任 cookie：只在本机浏览器上保存，用来免去每天输密码。
+# 与 session 不同，它的有效期是一年，且必须由服务端私钥签名 —— 外网客户端
+# 伪造不出来；服务端还必须先确认来源是纯回环（见 local_trust_allowed）。
+LOCAL_TRUST_COOKIE = "wb_local_trust"
+LOCAL_TRUST_KEY_FILE = config.BASE / "data" / "local_trust.key"
+LOCAL_TRUST_TTL_SECONDS = 365 * 24 * 60 * 60
 PRESENCE_TTL_SECONDS = 45
 PBKDF2_ITERATIONS = 260_000
 ACTIVITY_LIMIT = 120
@@ -1203,6 +1209,107 @@ def logout(token: str) -> dict:
                 _record_activity(actor, "logout", "退出了工作台")
             _publish("presence", _team_snapshot(store))
         return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# 本机信任 cookie（免密登录）
+# ---------------------------------------------------------------------------
+# 为什么不是「按 IP 判断本机」：nginx 会把 Host 改写成 127.0.0.1，
+# 外网请求从 client_address 上看就是回环，按 IP 判等于把外网当本机。
+# 这里用「服务端签名的 cookie」：密钥只在本机 data/ 下，外网客户端没有、
+# 也伪造不出签名。调用方还必须先确认来源是纯回环（local_trust_allowed）。
+
+
+def _local_trust_key() -> bytes:
+    """读取（必要时生成）签名密钥。文件损坏就重新生成，旧 cookie 全部失效。"""
+    with _LOCK:
+        try:
+            raw = LOCAL_TRUST_KEY_FILE.read_text(encoding="utf-8").strip()
+            key = bytes.fromhex(raw)
+            if len(key) >= 32:
+                return key
+        except Exception:
+            pass
+        key = secrets.token_bytes(32)
+        LOCAL_TRUST_KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = LOCAL_TRUST_KEY_FILE.with_name(LOCAL_TRUST_KEY_FILE.name + ".tmp")
+        tmp.write_text(key.hex(), encoding="utf-8")
+        tmp.replace(LOCAL_TRUST_KEY_FILE)
+        return key
+
+
+def _local_trust_signature(user_id: str, expires_ts: int, key: bytes) -> str:
+    message = f"v1:{user_id}:{expires_ts}".encode("utf-8")
+    return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+
+def local_trust_allowed(source: str) -> bool:
+    """这条来源能不能使用本机信任 cookie。
+
+    只认纯回环：`resolve_client_source()` 返回 `proxy:*`（带过转发头）
+    或任何非回环地址，一律拒绝。调用方应当把它的结果直接传进来。
+    """
+    return is_loopback_source(source) and not str(source or "").startswith(
+        _PROXY_SOURCE_PREFIX
+    )
+
+
+def issue_local_trust_cookie(user_id: str = "") -> str:
+    """签发本机信任 cookie，返回可直接挂到响应头的完整 Set-Cookie 值。"""
+    with _LOCK:
+        store = _load_store()
+        target = _find_user(store, user_id) if user_id else _ensure_owner(store)
+        if not target:
+            return ""
+        target_id = str(target.get("id") or "")
+        if not target_id:
+            return ""
+        expires_ts = int(time.time()) + LOCAL_TRUST_TTL_SECONDS
+        signature = _local_trust_signature(
+            target_id, expires_ts, _local_trust_key()
+        )
+    value = f"v1.{target_id}.{expires_ts}.{signature}"
+    return (
+        f"{LOCAL_TRUST_COOKIE}={value}; Path=/; "
+        f"Max-Age={LOCAL_TRUST_TTL_SECONDS}; HttpOnly; SameSite=Strict"
+    )
+
+
+def verify_local_trust_cookie(value: str) -> dict:
+    """校验本机信任 cookie。任何异常都收敛成 ok=False，绝不抛出。"""
+    try:
+        raw = str(value or "").strip()
+        if not raw:
+            return {"ok": False, "user_id": "", "error": "empty"}
+        parts = raw.split(".", 3)
+        if len(parts) != 4 or parts[0] != "v1":
+            return {"ok": False, "user_id": "", "error": "malformed"}
+        _, user_id, expires_raw, signature = parts
+        if not user_id or "." in user_id:
+            return {"ok": False, "user_id": "", "error": "malformed"}
+        expires_ts = int(expires_raw)
+        if expires_ts <= int(time.time()):
+            return {"ok": False, "user_id": user_id, "error": "expired"}
+        expected = _local_trust_signature(
+            user_id, expires_ts, _local_trust_key()
+        )
+        if not hmac.compare_digest(signature, expected):
+            return {"ok": False, "user_id": user_id, "error": "bad-signature"}
+        with _LOCK:
+            user = _find_user(_load_store(), user_id)
+        if not user:
+            return {"ok": False, "user_id": user_id, "error": "unknown-user"}
+        return {"ok": True, "user_id": user_id, "error": ""}
+    except Exception as exc:  # 格式错 / 数字解析失败 / 文件读不到
+        return {"ok": False, "user_id": "", "error": f"invalid: {exc}"}
+
+
+def clear_local_trust_cookie() -> str:
+    """清除本机信任 cookie（退出登录时必须一并清掉）。"""
+    return (
+        f"{LOCAL_TRUST_COOKIE}=; Path=/; Max-Age=0; "
+        "HttpOnly; SameSite=Strict"
+    )
 
 
 def _session_public(token: str, session: dict, current_token: str = "") -> dict:
