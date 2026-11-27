@@ -28,16 +28,29 @@ BASE = config.BASE
 WORKSPACE = config.WORKSPACE
 MANJU = config.MANJU
 TOOLS = MANJU / "00_流程文档" / "02_规范与手册" / "tools"
+REPO_TOOLS = config.BASE / "tools" / "pipeline"
 SPLIT_SCRIPT = TOOLS / "split_script.py"
 CHECK_SPLIT = TOOLS / "check_split.py"
 CHECK_STORYBOARD = TOOLS / "check_storyboard.py"
 CHECK_STORYBOARD_V64 = TOOLS / "check_storyboard_real_v64.py"
 BACKUP_ROOT = WORKSPACE / "_备份" / "console_split"
 MODEL_TASKS_DIR = WORKSPACE / "_inbox" / "model_tasks"
+
+
 MAGPIE_URL = config.MAGPIE_URL
 MODELS_FILE = config.MODELS_FILE
 DEFAULT_MODEL = config.DEFAULT_MODEL
 MODEL_TASK_DEFAULT_MODEL = config.MODEL_TASK_DEFAULT_MODEL
+
+# 出分镜是最吃理解力的一步：要读懂整集剧本、保持角色一致性、
+# 还要严格按提示词的分镜格式输出。用快模型能跑通，但细节（景别、
+# 机位、资产映射）容易漏，返工成本比省下的时间高。
+# 这里单独给分镜用推理更强的模型，其余工序仍用快模型。
+# 换环境时可用 WORKFLOW_STORYBOARD_MODEL 覆盖；模型不可用会自动回退。
+MODEL_STORYBOARD_DEFAULT = (
+    os.environ.get("WORKFLOW_STORYBOARD_MODEL", "").strip()
+    or "gpt5-6-sol/gpt-5.6-sol"
+)
 MODEL_TIMEOUT = max(config.MODEL_TASK_TIMEOUT, 600)
 
 SCRIPT_SAMPLE = config.SAMPLES["script"]
@@ -302,7 +315,7 @@ CAPABILITIES = [
                 "name": "model",
                 "label": "模型",
                 "type": "model",
-                "default": MODEL_TASK_DEFAULT_MODEL,
+                "default": MODEL_STORYBOARD_DEFAULT,
             },
             {
                 "name": "output_name",
@@ -345,7 +358,7 @@ CAPABILITIES = [
                 "name": "model",
                 "label": "模型",
                 "type": "model",
-                "default": MODEL_TASK_DEFAULT_MODEL,
+                "default": MODEL_STORYBOARD_DEFAULT,
             },
             {
                 "name": "output_name",
@@ -669,6 +682,115 @@ def _write_progress_file(
         pass
 
 
+def _model_task_validator(capability: dict):
+    """按工序返回校验器标识；没有对应质检脚本的能力返回 None（直接通过）。
+
+    2026-11-27：这个函数和 `_model_task_validate` 被引用但从未定义，
+    导致「提资产」「出分镜」两个核心工序直接报 NameError——
+    流水线跑到第三步就断，而且错误信息是 Python 内部名字，用户看不懂。
+    """
+    cid = str(capability.get("id") or "")
+    if cid.startswith("storyboard_") or cid.startswith("repair_storyboard_"):
+        return "storyboard"
+    if cid.startswith("asset_extract_"):
+        return "assets"
+    return None
+
+
+# 与 tools/pipeline/check_storyboard.py 的硬指标保持一致。
+# 模型输出不合格时，把这些具体问题拼回提示词让它自己改，
+# 比让它错着落盘、等人眼捞便宜得多。
+_SB_FIELDS = (
+    "画面质感与风格：",
+    "光影设定：",
+    "场景：",
+    "角色站位及装备态：",
+    "镜头内容：",
+)
+# 「无字幕」按真实成品口径核对：正片每段是【画面零文字】，
+# 文档里所有写法（画面零文字/保持无字幕/无字幕条）都算合格。
+_SB_NOSUBTITLE_MARKS = ("画面零文字", "保持无字幕", "无字幕条", "无字幕")
+_SB_BANNED = (
+    "脚踝", "慢慢地", "缓缓地", "渐渐地", "即将", "正要", "一群人", "所有人",
+    "众人", "他们", "面无表情", "眼神泛光", "目光发亮", "眼睛放光",
+    "眼中闪着光", "眼底有光芒", "黑压压",
+)
+_SB_CLOTH = ("穿着", "身着", "身穿", "外穿", "上衣", "裤腿", "棉袄", "衬衫", "外套")
+
+
+def _validate_storyboard_text(text: str) -> list[str]:
+    """分镜文本的格式校验。返回问题清单（中文，可直接拼回提示词）。"""
+    parts = re.split(r"(?:^|\n)分镜(\d+)\n", text)
+    if len(parts) < 3:
+        return [
+            "没有解析到「分镜N」段落标题。必须按 `分镜1`、`分镜2`… 分段，"
+            "编号独占一行，段内再写镜头与字段。"
+        ]
+
+    problems: list[str] = []
+    for i in range(1, len(parts) - 1, 2):
+        no, body = parts[i], parts[i + 1]
+        shots = len(re.findall(r"镜头\d+，", body))
+        dialogue = [x for x in re.findall(r"\{([^}]*)\}", body) if x.strip()]
+        chars = sum(len(x) for x in dialogue)
+        head = body.split("\n")[1] if len(body.split("\n")) > 1 else ""
+        assets = head.count("@")
+        missing = [f for f in _SB_FIELDS if f not in body]
+        if not any(mark in body for mark in _SB_NOSUBTITLE_MARKS):
+            missing.append("无字幕标记")
+        plain = re.sub(r"\{[^}]*\}", "", body)
+
+        issues: list[str] = []
+        if not 3 <= shots <= 7:
+            issues.append(f"镜头{shots}个（要求 3–7）")
+        if len(dialogue) > 4:
+            issues.append(f"台词{len(dialogue)}句（上限 4）")
+        if chars > 80:
+            issues.append(f"台词{chars}字（上限 80）")
+        if assets > 9:
+            issues.append(f"资产{assets}个（上限 9）")
+        if missing:
+            issues.append("缺字段：" + "、".join(m.strip("：") for m in missing))
+        hit = [w for w in _SB_BANNED if w in plain]
+        if hit:
+            issues.append("用了禁词：" + "、".join(hit[:3]))
+        cloth = [w for w in _SB_CLOTH if w in plain]
+        if cloth:
+            issues.append("写了服饰细节：" + "、".join(cloth[:2]))
+
+        if issues:
+            problems.append(f"分镜{no}：" + "；".join(issues))
+
+    if len(problems) > 8:
+        problems = problems[:8] + [f"…共 {len(problems)} 段有问题，先修上面这些"]
+    return problems
+
+
+def _validate_assets_text(text: str) -> list[str]:
+    """资产清单的格式校验：必须有三大类，且不能是空壳。"""
+    problems: list[str] = []
+    if not text.strip():
+        return ["输出为空"]
+    for label in ("人物", "场景", "道具"):
+        if label not in text:
+            problems.append(f"缺少「{label}」这一类")
+    if "{" not in text and "|" not in text:
+        problems.append("没有看到结构化的清单（JSON 或表格），只像一段说明文字")
+    if len(text.strip()) < 80:
+        problems.append("内容过短，看起来不是完整的资产清单")
+    return problems
+
+
+def _model_task_validate(capability: dict, validator, content: str) -> list[str]:
+    """校验模型输出，返回具体问题；空列表表示通过。"""
+    text = str(content or "")
+    if validator == "storyboard":
+        return _validate_storyboard_text(text)
+    if validator == "assets":
+        return _validate_assets_text(text)
+    return []
+
+
 def _model_task(capability: dict, args: dict) -> dict:
     progress_path = args.get("progress_path")
     progress_stage = args.get("progress_stage") or "model"
@@ -746,22 +868,111 @@ def _model_task(capability: dict, args: dict) -> dict:
     for label, text in input_blocks:
         sections.extend(["", f"【输入：{label}】", text])
 
-    body = {
-        "model": model_id,
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "你是漫剧生产流水线的执行模型。"
-                    "严格按用户提供的提示词与输入输出最终产物；不要解释过程，不要改路径。"
-                ),
+    # ---------- 生成 → 格式校验 → 带反馈重试 ----------
+    # 这是 workbuddy 单机流水线（comic_pipeline.py 的 gen_checked）的核心机制：
+    # 模型输出先过对应质检脚本，不合格把具体问题拼回提示词再生成。
+    # 工作台此前只生成一次，格式错了就错着进 staging，全靠人眼捞。
+    validator = _model_task_validator(capability)
+    user_sections = list(sections)
+    content = ""
+    feedback_lines: list[str] = []
+    MAX_ATTEMPTS = 3
+
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        if feedback_lines:
+            user_sections = list(sections) + [
+                "",
+                "【上一次输出未通过格式质检，问题如下】",
+                *feedback_lines,
+                "",
+                "请重新生成完整产物：只修正上述问题，"
+                "已经正确的对白、台词、资产映射、内容和固定尾段必须原样保留；"
+                "每个分镜头必须保留对应的资产映射，不得省略。",
+            ]
+
+        body = {
+            "model": model_id,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "你是漫剧生产流水线的执行模型。"
+                        "严格按用户提供的提示词与输入输出最终产物；不要解释过程，不要改路径。"
+                    ),
+                },
+                {"role": "user", "content": "\n".join(user_sections)},
+            ],
+            "temperature": 0.2,
+            "max_tokens": max_tokens,
+            "stream": False,
+        }
+        request = urllib.request.Request(
+            model_registry.resolve(model_id)["url"],
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + model_registry.resolve(model_id)["api_key"],
             },
-            {"role": "user", "content": "\n".join(sections)},
-        ],
-        "temperature": 0.2,
-        "max_tokens": max_tokens,
-        "stream": False,
-    }
+        )
+        mark(
+            "model",
+            42 if attempt == 1 else min(42 + attempt * 8, 68),
+            f"调用 {model_id}（第 {attempt}/{MAX_ATTEMPTS} 次）",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=MODEL_TIMEOUT) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:1200]
+            # 强模型不可用（套餐不支持、下线、限流）时自动回退到通用默认模型。
+            # 分镜默认用推理更强的模型，但那个模型是「可选增强」——
+            # 不能因为它不可用就让整条流水线卡死。
+            if (
+                exc.code in (401, 403, 404, 429)
+                and model_id != MODEL_TASK_DEFAULT_MODEL
+                and attempt < MAX_ATTEMPTS
+            ):
+                mark("model", 46, f"{model_id} 不可用，回退到 {MODEL_TASK_DEFAULT_MODEL}")
+                model_id = MODEL_TASK_DEFAULT_MODEL
+                feedback_lines = []
+                continue
+            mark("error", 100, f"magpie HTTP {exc.code}")
+            return {"ok": False, "error": f"magpie HTTP {exc.code}", "stdout": detail}
+        except Exception as exc:
+            mark("error", 100, f"模型调用失败：{exc}")
+            return {"ok": False, "error": f"模型调用失败：{exc}"}
+
+        mark("parse", 72, "接收模型输出，解析内容")
+        choices = data.get("choices") or []
+        content = (choices[0].get("message") or {}).get("content") if choices else ""
+        if content:
+            content = re.sub(r'(?m)^[ \t]*【提示[：:].*?】[ \t]*\r?\n?', '', content)
+        if not content:
+            if attempt < MAX_ATTEMPTS:
+                feedback_lines = ["模型返回空内容，请输出完整产物而不是只有解释。"]
+                continue
+            mark("error", 100, "模型返回空内容")
+            return {"ok": False, "error": "模型返回空内容", "stdout": json.dumps(data, ensure_ascii=False)[:1200]}
+
+        # 格式校验：没有校验器的能力（如文档类）直接通过
+        if validator is None:
+            feedback_lines = []
+            break
+        mark("validate", 80, f"格式质检（第 {attempt} 轮）")
+        feedback_lines = _model_task_validate(capability, validator, content)
+        if not feedback_lines:
+            feedback_lines = []
+            break
+        if attempt < MAX_ATTEMPTS:
+            mark(
+                "validate",
+                80,
+                f"质检不通过（{len(feedback_lines)} 处），正在带着问题重新生成",
+            )
+
+    if feedback_lines:
+        # 三轮都不合格：照旧写 staging（不阻塞流程），但把问题带出来让人看
+        mark("stage", 88, "三轮未全过，仍写入 staging 供人工确认")
     request = urllib.request.Request(
         model_registry.resolve(model_id)["url"],
         data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
