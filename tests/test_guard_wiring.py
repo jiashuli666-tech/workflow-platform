@@ -74,6 +74,37 @@ class GuardWiringTest(unittest.TestCase):
             "这些写入口没有接塌方熔断，数据被打塌时不会被拦: " + ", ".join(missing),
         )
 
+    def test_accounts_save_store_actually_blocks(self) -> None:
+        """真的调一次写，让用户数 3 -> 1，必须抛 RuntimeError。
+
+        为什么不能只做静态检查：把 `if guard_shrink is not None:` 改成
+        `if False:` 之后，`guard_shrink(` 这串字还留在源码里，静态断言照样
+        通过——这正是今天反复出现的「看起来装了，其实不执行」。
+        变异检测第 8 条就是这么漏掉的，所以这里改成实跑。
+        """
+        sys.path.insert(0, str(CONSOLE))
+        try:
+            import json
+            import tempfile
+
+            import accounts
+
+            original = accounts.ACCOUNTS_FILE
+            with tempfile.TemporaryDirectory() as tmp:
+                target = Path(tmp) / "accounts.json"
+                target.write_text(
+                    json.dumps({"users": [{"id": f"u{i}"} for i in range(3)]}),
+                    encoding="utf-8",
+                )
+                accounts.ACCOUNTS_FILE = target
+                try:
+                    with self.assertRaises(RuntimeError):
+                        accounts._save_store({"users": [{"id": "u_boss"}]})
+                finally:
+                    accounts.ACCOUNTS_FILE = original
+        finally:
+            sys.path.pop(0)
+
     def test_guard_not_silently_disabled(self) -> None:
         """不许 `if guard_shrink is not None:` 这种静默跳过。
 
