@@ -430,7 +430,13 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             for key, value in (headers or {}).items():
-                self.send_header(key, value)
+                # 同一个响应可能要挂两条 Set-Cookie（会话 + 本机信任），
+                # dict 一个 key 只能存一个值，这里支持传列表。
+                if isinstance(value, (list, tuple)):
+                    for item in value:
+                        self.send_header(key, item)
+                else:
+                    self.send_header(key, value)
             self.end_headers()
             self.wfile.write(body)
         except ConnectionError:
@@ -489,6 +495,35 @@ class Handler(SimpleHTTPRequestHandler):
 
     def clear_session_cookie(self) -> str:
         return "wb_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+
+    def cookie_value(self, name: str) -> str:
+        """从请求头取一个 cookie 的值；没有就返回空串。"""
+        cookie = SimpleCookie()
+        try:
+            cookie.load(self.headers.get("Cookie", ""))
+        except Exception:
+            return ""
+        morsel = cookie.get(str(name or ""))
+        return str(morsel.value if morsel else "").strip()
+
+    def local_trust_user(self) -> str:
+        """本机信任 cookie 验签，返回可用作自动登录的用户 id。
+
+        只在「来源是纯回环」时认这个 cookie —— 判定统一走
+        accounts.local_trust_allowed()，它内部用 resolve_client_source() 的
+        结果，带 X-Forwarded-For 之类的请求一律是 proxy:*，不会被当成本机。
+        外网即使伪造或窃取到 cookie，来源这一关也过不去。
+        """
+        value = self.cookie_value(accounts.LOCAL_TRUST_COOKIE)
+        if not value:
+            return ""
+        source = accounts.resolve_client_source(self.client_address[0], self.headers)
+        if not accounts.local_trust_allowed(source):
+            return ""
+        checked = accounts.verify_local_trust_cookie(value)
+        if not checked.get("ok"):
+            return ""
+        return str(checked.get("user_id") or "")
 
     def request_base_url(self) -> str:
         if config.PUBLIC_URL:
@@ -1468,6 +1503,9 @@ class Handler(SimpleHTTPRequestHandler):
                 token,
                 allow_auto_login=(not config.REQUIRE_AUTH) or trust_local,
                 device=self.request_device(),
+                # 本机信任 cookie 验签通过就直接建会话：owner 设了密码也生效，
+                # 这是「本机不再弹登录框」的正路。外网来源在这一步就被挡掉。
+                trusted_user_id=self.local_trust_user(),
             )
             headers = {}
             session_token = str((result.get("session") or {}).get("token") or "")
@@ -1492,7 +1530,23 @@ class Handler(SimpleHTTPRequestHandler):
                 headers = {}
                 session_token = str((result.get("session") or {}).get("token") or "")
                 if session_token:
-                    headers["Set-Cookie"] = self.session_cookie(session_token)
+                    cookies = [self.session_cookie(session_token)]
+                    # 登录成功且来源是本机 → 顺手种一枚长期信任 cookie，
+                    # 以后本机打开就不用再输密码（外网来源不种，也验不过）
+                    if result.get("ok") and accounts.local_trust_allowed(
+                        accounts.resolve_client_source(
+                            self.client_address[0], self.headers
+                        )
+                    ):
+                        user_id = str(
+                            (result.get("user") or {}).get("id")
+                            or (result.get("session") or {}).get("user_id")
+                            or ""
+                        )
+                        trust_cookie = accounts.issue_local_trust_cookie(user_id)
+                        if trust_cookie:
+                            cookies.append(trust_cookie)
+                    headers["Set-Cookie"] = cookies
                 self.send_json(result, headers=headers)
             except Exception as exc:
                 logger.exception("account login failed")
@@ -1540,7 +1594,14 @@ class Handler(SimpleHTTPRequestHandler):
             )
             self.send_json(
                 accounts.logout(token),
-                headers={"Set-Cookie": self.clear_session_cookie()},
+                # 退出要把两枚 cookie 都清掉：只清会话、留着本机信任的话，
+                # 下次打开又会自动登录，等于「退出」没生效。
+                headers={
+                    "Set-Cookie": [
+                        self.clear_session_cookie(),
+                        accounts.clear_local_trust_cookie(),
+                    ]
+                },
             )
             return
 
