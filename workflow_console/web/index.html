@@ -774,7 +774,45 @@
           <button id="account-save" class="btn primary" type="button">保存资料</button>
         </div>
       </div>
-      <div class="account-section">
+    <div class="account-section" id="team-section">
+        <div class="account-section-title-row">
+          <div class="account-section-title">项目成员与协同</div>
+          <button id="team-refresh" class="mini-btn" type="button">刷新</button>
+        </div>
+        <div id="team-summary" class="team-summary">正在读取成员…</div>
+        <div id="team-members" class="team-members"></div>
+        <div class="account-section-title-row team-sub">
+          <div class="account-section-title">邀请成员</div>
+        </div>
+        <div class="form-grid team-invite-grid">
+          <label class="field">
+            <span>权限</span>
+            <select id="team-invite-role">
+              <option value="editor">编辑（可执行工序）</option>
+              <option value="viewer">只读</option>
+              <option value="admin">管理员</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>有效期（小时，1–168）</span>
+            <input id="team-invite-hours" type="number" min="1" max="168" value="72">
+          </label>
+          <label class="field">
+            <span>可用次数（1–20）</span>
+            <input id="team-invite-uses" type="number" min="1" max="20" value="1">
+          </label>
+        </div>
+        <div class="account-inline-actions">
+          <span id="team-invite-status" class="style-status"></span>
+          <button id="team-invite-create" class="btn" type="button">生成邀请码</button>
+        </div>
+        <div id="team-invite-result" class="team-invite-result"></div>
+        <div id="team-invite-list" class="team-invite-list"></div>
+        <div class="account-section-note">
+          新成员在登录页用邀请码加入这个工作台；权限随后可在这里改。只有所有者和管理员能看到这一区。
+        </div>
+      </div>
+        <div class="account-section">
         <div class="account-section-title-row">
           <div class="account-section-title">环境自检</div>
           <span class="env-check-actions">
@@ -832,44 +870,6 @@
         <div class="account-section-title">当前会话</div>
         <div id="account-session-info" class="account-session-info"></div>
         <div class="account-section-note">共享同一批项目，各用各的账号；操作记录里能看到是谁做的。</div>
-      </div>
-      <div class="account-section" id="team-section">
-        <div class="account-section-title-row">
-          <div class="account-section-title">项目成员与协同</div>
-          <button id="team-refresh" class="mini-btn" type="button">刷新</button>
-        </div>
-        <div id="team-summary" class="team-summary">正在读取成员…</div>
-        <div id="team-members" class="team-members"></div>
-        <div class="account-section-title-row team-sub">
-          <div class="account-section-title">邀请成员</div>
-        </div>
-        <div class="form-grid team-invite-grid">
-          <label class="field">
-            <span>权限</span>
-            <select id="team-invite-role">
-              <option value="editor">编辑（可执行工序）</option>
-              <option value="viewer">只读</option>
-              <option value="admin">管理员</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>有效期（小时，1–168）</span>
-            <input id="team-invite-hours" type="number" min="1" max="168" value="72">
-          </label>
-          <label class="field">
-            <span>可用次数（1–20）</span>
-            <input id="team-invite-uses" type="number" min="1" max="20" value="1">
-          </label>
-        </div>
-        <div class="account-inline-actions">
-          <span id="team-invite-status" class="style-status"></span>
-          <button id="team-invite-create" class="btn" type="button">生成邀请码</button>
-        </div>
-        <div id="team-invite-result" class="team-invite-result"></div>
-        <div id="team-invite-list" class="team-invite-list"></div>
-        <div class="account-section-note">
-          新成员在登录页用邀请码加入这个工作台；权限随后可在这里改。只有所有者和管理员能看到这一区。
-        </div>
       </div>
       <div class="modal-actions">
         <span class="spacer"></span>
