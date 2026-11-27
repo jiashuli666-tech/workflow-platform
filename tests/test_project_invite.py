@@ -122,6 +122,45 @@ class ProjectInviteTest(unittest.TestCase):
         self.assertFalse(r["ok"], r)
         self.assertIn("项目不存在", r["error"])
 
+    def test_non_owner_global_editor_cannot_invite_to_project(self) -> None:
+        """项目 owner 之外的全局 editor 不能发剧码（按剧授权的边界）。
+
+        lucky 全局 editor 是项目外的人 → 拒绝；
+        全局 editor 同时是该剧 owner → 放行（他只能给自己名下的剧发码）。
+        """
+        lucky = accounts.create_member(
+            OWNER_TOKEN, "lucky_e", "幸运E", "{{SECRET_lucky_pass}}", "editor"
+        )
+        self.assertTrue(lucky["ok"], lucky)
+        lucky_token = accounts.login(
+            "lucky_e", "{{SECRET_lucky_pass}}", None, "10.0.0.2"
+        )["session"]["token"]
+        denied = accounts.create_invite(
+            lucky_token, role="viewer", project_ids="proj_tuihun"
+        )
+        self.assertFalse(denied["ok"], denied)
+        self.assertIn("只有项目创建者", denied["error"])
+
+        # 把 lucky 提成该剧的项目 owner（模拟老板把剧分给他），
+        # 然后他应当能给自己这部剧发码，但仍然不能给别的剧发。
+        promoted = project_org.add_member(
+            "proj_tuihun", lucky["user"]["id"], "editor",
+            actor_id="u_boss", actor_role="owner",
+        )
+        # 数据层没有「把成员升 owner」的口子（owner 由 owner_id 认定），
+        # 这里直接改存储模拟老板转所有权，语义等价于定稿 9.3 的场景。
+        store = project_org.load_store()
+        store["projects"]["proj_tuihun"]["owner"] = lucky["user"]["id"]
+        project_org._persist(store)
+        allowed = accounts.create_invite(
+            lucky_token, role="viewer", project_ids="proj_tuihun"
+        )
+        self.assertTrue(allowed["ok"], allowed)
+        still_denied = accounts.create_invite(
+            lucky_token, role="viewer", project_ids="proj_dongwu"
+        )
+        self.assertFalse(still_denied["ok"], still_denied)
+
     def test_project_invite_stores_project_ids(self) -> None:
         r = accounts.create_invite(OWNER_TOKEN, role="editor",
                                    project_ids=["proj_tuihun", "proj_dongwu"])

@@ -1531,9 +1531,9 @@ def create_invite(
         actor, session = _session_user(token)
         if not actor or not session:
             return {"ok": False, "error": "登录已失效", "requires_login": True}
-        manager_error = _require_manager(actor)
-        if manager_error:
-            return {"ok": False, "error": manager_error}
+        # 发码权限不是一刀切的全局 manager：全局 owner/admin 照旧放行，
+        # 项目 owner 也能给自己名下的剧发码（按剧授权的设计意图）。
+        # 具体判定推迟到 project_ids 校验处——那里知道要给哪几部剧发。
         # 邀请码角色必须跟随创建时的选择。这里原来写死 "viewer"，
         # 导致选了「编辑」发出去的邀请函仍然是只读。
         if _wants_owner(role):
@@ -1558,6 +1558,22 @@ def create_invite(
             unknown = [pid for pid in pids if pid not in known]
             if unknown:
                 return {"ok": False, "error": f"项目不存在: {', '.join(unknown)}"}
+            # 全局 admin/owner 本来就全权，能发码；但「项目 owner」只对该剧
+            # 有管理权——不能因为全局角色是 editor 就把他挡在外面，
+            # 那会把「按剧授权」拉回「全局授权」（定稿 9.3 的设计意图）。
+            # 项目 owner 发的码只覆盖自己名下的剧，别的项目仍然进不去。
+            if not _is_manager(actor):
+                actor_id = str(actor.get("id") or "")
+                not_owned = [
+                    pid
+                    for pid in pids
+                    if project_org.describe(pid).get("owner_id") != actor_id
+                ]
+                if not_owned:
+                    return {
+                        "ok": False,
+                        "error": f"只有项目创建者可以发这些剧的邀请码: {', '.join(not_owned)}",
+                    }
         hours = max(1, min(int(expires_hours or 72), 168))
         uses = max(1, min(int(max_uses or 1), 20))
         code = (
