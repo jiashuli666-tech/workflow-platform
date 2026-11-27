@@ -463,6 +463,8 @@ def _record_stage_event(state: dict, stage_name: str) -> None:
     if any(item.get("data", {}).get("key") == key for item in events[-8:]):
         return
     result = stage.get("result") or {}
+    actor = current_actor()
+    who = actor.get("display_name") or actor.get("executor_name") if actor else ""
     data = {
         "key": key,
         "status": status,
@@ -472,6 +474,9 @@ def _record_stage_event(state: dict, stage_name: str) -> None:
         "model": result.get("model"),
         "stdout": _tail(result.get("stdout")),
         "stderr": _tail(result.get("stderr")),
+        # 协同：这条工序结果是谁跑出来的。没有署名（本机旧流程）留空。
+        "actor_id": (actor or {}).get("id") or "",
+        "actor_name": who or "",
     }
     _add_event(
         state,
