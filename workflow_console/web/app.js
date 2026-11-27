@@ -1091,6 +1091,11 @@ async function openProjectInvite() {
   if (!meta?.projectId) return;
   const modal = $("project-invite-modal");
   if (!modal) return;
+  // 头像墙数据来自团队摘要；如果用户没先开过账号面板，这里要自己拉一次，
+  // 否则第一次打开就是空墙（Gemini 截图时踩到的真实体验问题）。
+  if (!Array.isArray(state.team?.members)) {
+    await loadTeam();
+  }
   $("project-invite-status").textContent = "";
   $("project-invite-result").innerHTML = "";
   modal.classList.remove("hidden");
