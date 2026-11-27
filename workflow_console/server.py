@@ -2010,6 +2010,46 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json({"ok": False, "error": str(exc)}, 500)
             return
 
+        if parsed.path == "/api/project/members/invite":
+            # 点名邀请：把某个人拉进这部剧，等他确认。
+            # body 里带 project_id，do_POST 开头的项目闸已经按「写权限」判过一道；
+            # 这里再交给 accounts 判「是不是这部剧的创建者」——和发码同一口径。
+            # 两道都要，闸只判得出「能写这部剧」，判不出「能不能给别人授权」。
+            try:
+                payload = self.read_json_body()
+                result = accounts.create_direct_invite(
+                    self.session_token(parsed),
+                    project_id=str(payload.get("project_id") or "").strip(),
+                    user_id=str(payload.get("user_id") or "").strip(),
+                    role=str(payload.get("role") or "editor").strip(),
+                )
+            except Exception as exc:
+                logger.exception("project direct invite failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+                return
+            status = int(result.pop("status", 200) or 200)
+            self.send_json(result, status)
+            return
+
+        if parsed.path == "/api/project/invite/answer":
+            # 被邀请人回复。body 里没有 project_id，项目闸在这里查不到东西，
+            # 真正的校验在 answer_direct_invite：invite.target_user_id 必须
+            # 等于当前登录用户，否则谁拿到 invite_id 都能替别人接受。
+            try:
+                payload = self.read_json_body()
+                result = accounts.answer_direct_invite(
+                    self.session_token(parsed),
+                    invite_id=str(payload.get("invite_id") or "").strip(),
+                    accept=as_bool(payload.get("accept")),
+                )
+            except Exception as exc:
+                logger.exception("project invite answer failed")
+                self.send_json({"ok": False, "error": str(exc)}, 500)
+                return
+            status = int(result.pop("status", 200) or 200)
+            self.send_json(result, status)
+            return
+
         if parsed.path == "/api/pipeline/manual/executor":
             # 跑某个手点工序的自动执行器（见 workflow_console/executors/）。
             # 执行成功也不会自动标记完成，要人看过报告后走 /api/pipeline/manual。
