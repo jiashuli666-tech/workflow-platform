@@ -2531,7 +2531,7 @@ def main() -> int:
                 lan_ip=lan_ip() or "",
                 name=socket.gethostname(),
                 host="0.0.0.0" if args.host in {"0.0.0.0", "::"} else args.host,
-                version=build_info.one_line(),
+                version=(build_info.one_line().split(" ")[0] if build_info.one_line() else ""),
                 on_log=lambda message: logger.info("discovery: %s", message),
             ).start()
         except Exception:
