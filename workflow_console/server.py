@@ -151,6 +151,33 @@ def tasklist_names() -> set[str]:
         return set()
 
 
+_RUN_PROJECT_CACHE: dict = {"at": 0.0, "map": {}}
+
+
+def run_project_map() -> dict:
+    """run_id → project_id。1 秒内复用，避免每次请求读十几个 run.json。
+
+    run.json 里的 project_id 由迁移脚本（fa5e8fa）写入；没有的（测试脏数据）
+    返回空串，调用方按「只有全局 owner/admin 可见」处理。
+    """
+    now = time.time()
+    if now - float(_RUN_PROJECT_CACHE.get("at") or 0) < 1.0:
+        return _RUN_PROJECT_CACHE["map"]
+    mapping: dict = {}
+    root = pipeline.RUNS_ROOT
+    if root.exists():
+        for path in root.glob("*/run.json"):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            rid = str(data.get("id") or path.parent.name)
+            mapping[rid] = str(data.get("project_id") or "")
+    _RUN_PROJECT_CACHE["at"] = now
+    _RUN_PROJECT_CACHE["map"] = mapping
+    return mapping
+
+
 def port_open(port: int, host: str = config.HOST, timeout: float = 0.25) -> bool:
     # 0.0.0.0 / :: 是「监听所有网卡」的通配地址，不是能连接的目的地址。
     # 拿它当连接目标，Windows 直接报 WinError 10049，于是本机明明在跑的服务
@@ -574,6 +601,45 @@ class Handler(SimpleHTTPRequestHandler):
             )
             return False
 
+    def gate_run_by_query(self, parsed) -> bool:
+        """统一闸：请求带 id、且这个 id 是已知 run 时，按项目权限判。
+
+        为什么不维护那 86 条路由清单：清单会漂移，以后新增接口就漏一个。
+        这里只认「id 是不是一个已知 run」——是就判权，不是就交给具体路由。
+        新增的 run 接口自动被覆盖，不用回来补表。
+
+        未关联项目的 run（迁移匹配不上的测试脏数据）只有全局 owner/admin 能碰。
+        """
+        if not config.REQUIRE_AUTH:
+            return True
+        rid = (parse_qs(parsed.query).get("id") or [""])[0].strip()
+        if not rid:
+            return True
+        mapping = run_project_map()
+        if rid not in mapping:
+            return True  # 不是 run_id（project_id / style_id 等），交给具体路由
+
+        actor = self.actor()
+        role = actor.get("role", "")
+        user_id = actor.get("user_id", "")
+        pid = mapping[rid]
+
+        if not pid:
+            if role in {"owner", "admin"}:
+                return True
+            self.send_json({"ok": False, "error": "项目不存在"}, 404)
+            return False
+
+        try:
+            project_org.require(user_id, pid, role, write=False)
+            return True
+        except project_org.ProjectAccessError as exc:
+            self.send_json(
+                {"ok": False, "error": getattr(exc, "message", "无权限")},
+                int(getattr(exc, "status", 404) or 404),
+            )
+            return False
+
     def request_device(self) -> dict:
         return {
             "device_name": unquote(
@@ -644,6 +710,8 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = normalize_api_path(urlparse(self.path))
         if not self.require_cloud_auth(parsed):
+            return
+        if not self.gate_run_by_query(parsed):
             return
         if parsed.path in {"/", "/index.html"}:
             body = (WEB / "index.html").read_bytes()
@@ -777,7 +845,22 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(pipeline.state(run_id))
             return
         if parsed.path == "/api/pipeline/runs":
-            self.send_json({"ok": True, "items": pipeline.list_runs()})
+            # 按项目权限过滤：之前这里一次吐出全部 9 个 run（含剧名、进度），
+            # 等于把「能看哪些项目」的闸在列表这一层完全绕开。
+            items = pipeline.list_runs()
+            if config.REQUIRE_AUTH:
+                actor = self.actor()
+                role = actor.get("role", "")
+                if role not in {"owner", "admin"}:
+                    user_id = actor.get("user_id", "")
+                    mapping = run_project_map()
+                    kept = []
+                    for item in items:
+                        pid = mapping.get(str(item.get("id") or ""), "")
+                        if pid and project_org.can_read(user_id, pid, role):
+                            kept.append(item)
+                    items = kept
+            self.send_json({"ok": True, "items": items})
             return
         if parsed.path == "/api/pipeline/progress":
             query = parse_qs(parsed.query)
