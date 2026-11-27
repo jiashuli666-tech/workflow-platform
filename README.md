@@ -14,7 +14,7 @@
 
 | 文件 | 大小 | SHA256 |
 | --- | --- | --- |
-| `WorkFlowWorkbenchSetup.exe` | 95.82 MB（100,476,700 字节） | `c2a42221d4140bb707a52c700dd8700c5253482e638304a257ae4934574d942a` |
+| `WorkFlowWorkbenchSetup.exe` | 95.83 MB（100,482,241 字节） | `a902e60718ec83ddbbd706af8f934bb95ab07299a6152440f97a680ebb32f90b` |
 
 **安装步骤**
 
