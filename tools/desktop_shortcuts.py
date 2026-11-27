@@ -37,7 +37,32 @@ SHORTCUTS = [
 
 
 def desktop_dir() -> Path:
-    """桌面真实路径。优先读注册表：桌面可能被重定向到别的盘。"""
+    """桌面真实路径。
+
+    必须读 `Shell Folders`，不能读 `User Shell Folders`。
+
+    2026-11-27 查出来的坑：这台机器上两个键不一致——
+        User Shell Folders\\Desktop = D:\\我的文件\\用户桌面\\Desktop   （OneDrive 占位目录，实际不可达）
+        Shell Folders\\Desktop      = C:\\Users\\j\\Desktop            （真正生效的桌面）
+    资源管理器用的是后者。以前读前者，于是 check 判断的位置和用户看到的桌面
+    是两个地方，图标"丢了"的告警也对不上真实情况。
+    """
+    try:
+        import winreg
+
+        # 先读实际生效的那个键
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders",
+        ) as key:
+            raw, _ = winreg.QueryValueEx(key, "Desktop")
+        path = Path(os.path.expandvars(raw))
+        if path.is_dir():
+            return path
+    except Exception:
+        pass
+
+    # 回退到用户设置值（有些机器上它才是对的）
     try:
         import winreg
 
@@ -46,9 +71,13 @@ def desktop_dir() -> Path:
             r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
         ) as key:
             raw, _ = winreg.QueryValueEx(key, "Desktop")
-        return Path(os.path.expandvars(raw))
+        path = Path(os.path.expandvars(raw))
+        if path.is_dir():
+            return path
     except Exception:
-        return Path.home() / "Desktop"
+        pass
+
+    return Path.home() / "Desktop"
 
 
 def check(shell, desk: Path) -> int:
