@@ -362,6 +362,26 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(WEB), **kwargs)
 
+    def end_headers(self) -> None:
+        """给静态资源补 Cache-Control。
+
+        SimpleHTTPRequestHandler 只发 Last-Modified、不发 Cache-Control，
+        浏览器会按启发式规则自行缓存。结果就是：前端改了、服务也重启了，
+        老板页面拿到的还是旧 app.js，功能"明明做了却看不到"。
+
+        no-cache 不是不缓存，而是每次都拿 Last-Modified 回来校验一遍，
+        文件没变走 304（省流量），变了立刻重新拉。
+        """
+        try:
+            buffered = b"".join(getattr(self, "_headers_buffer", None) or [])
+            if b"Cache-Control" not in buffered:
+                path = urlparse(self.path).path.lower()
+                if path.endswith((".js", ".css", ".html")) or path in {"", "/"}:
+                    self.send_header("Cache-Control", "no-cache")
+        except Exception:
+            pass
+        super().end_headers()
+
     def send_json(
         self,
         payload: dict,
