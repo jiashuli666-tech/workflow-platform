@@ -312,6 +312,8 @@ def ensure_root_project(
     state = _load_run(run_id)
     if not state:
         return {"ok": False, "error": "流水线不存在"}
+    if apply and getattr(config, "_SANDBOX_MODE", False):
+        return _sandbox_write_refused("寒霜建项目(apply)")
     db_path = Path(db_path or DB_PATH)
     if not db_path.is_file():
         return {"ok": False, "error": "寒霜数据库不存在", "state": state}
