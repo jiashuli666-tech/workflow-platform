@@ -34,7 +34,21 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "workflow_console" / "data"
 
 # 这些是运行时真实数据，测试绝不允许改动
-PROTECTED_GLOBS = ("accounts.json", "accounts.json.bak", "sessions.json", "flow_jobs.json")
+# 这些是运行时真实数据，测试绝不允许改动。
+# projects.json / project_members.json 是 2026-11-27 下午补进来的：
+# 那一天它们各被测试写脏一次——projects.json 被追加了两个测试项目，
+# project_members.json 混进了 u_test 造的 3 条孤儿记录。都是「测试全绿、
+# 生产被改」，只有跑完对比指纹才发现。
+PROTECTED_GLOBS = (
+    "accounts.json",
+    "accounts.json.bak",
+    "sessions.json",
+    "flow_jobs.json",
+    "projects.json",
+    "projects.json.bak",
+    "project_members.json",
+    "project_members.json.bak",
+)
 
 
 def external_db_paths() -> list[Path]:
