@@ -280,15 +280,19 @@ def build_config_check() -> dict:
     add("safe_write", config.SAFE_WRITE.exists(), str(config.SAFE_WRITE))
 
     # ── 可选：只影响特定环节，新机器上没配是正常状态 ──
+    # 沙箱模式下寒霜路径被物理隔离，自检必然显示不存在。这时要把话说明白：
+    # 「未配置」和「被沙箱挡住」在排查时指向完全相反的方向。
+    sandboxed = bool(getattr(config, "_SANDBOX_MODE", False))
+    hanshuang_detail = "沙箱模式：已物理隔离，属预期" if sandboxed else str(config.HANSHUANG_DB)
     add("magpie 3425", port_open(3425), "本机模型网关，跑 AI 工序才需要", optional=True)
     add("zen-relay 4480", port_open(4480), "可选免费模型中继", optional=True)
-    add("寒霜库", config.HANSHUANG_DB.exists(), str(config.HANSHUANG_DB), optional=True)
+    add("寒霜库", config.HANSHUANG_DB.exists(), hanshuang_detail, optional=True)
     db_wal = config.HANSHUANG_DB.with_name(config.HANSHUANG_DB.name + "-wal")
     db_shm = config.HANSHUANG_DB.with_name(config.HANSHUANG_DB.name + "-shm")
     add(
         "寒霜在线库标记",
         db_wal.exists() or db_shm.exists(),
-        "发现 WAL/SHM 即视为在线",
+        "沙箱模式：已物理隔离，属预期" if sandboxed else "发现 WAL/SHM 即视为在线",
         optional=True,
     )
     add("剪映草稿", config.JIANYING_DRAFTS.exists(), str(config.JIANYING_DRAFTS), optional=True)
