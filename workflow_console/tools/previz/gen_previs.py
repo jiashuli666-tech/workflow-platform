@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import os
 import re
 import sys
@@ -180,17 +181,91 @@ def build_scene_block(skey: str, scene: dict) -> dict:
     return block
 
 
+# 站位碰撞参数（米）。白膜里角色半径 4.2px / 15px每米 ≈ 0.28，取 0.35 留余量；
+# 两人最小间距 0.8 保证画出来不粘连；门口 0.9 净空，免得人堵在门上。
+ACTOR_R = 0.35
+ACTOR_GAP = 0.8
+DOOR_CLEAR = 0.9
+
+
+def _blocked(x: float, z: float, template: dict, margin: float = ACTOR_R) -> bool:
+    """这个点能不能站人：撞墙 / 站进家具 / 堵门，任一命中就算撞。"""
+    b = template.get("bounds") or {}
+    hw = float(b.get("w") or 6.0) / 2 - margin
+    hh = float(b.get("h") or 5.0) / 2 - margin
+    if abs(x) > hw or abs(z) > hh:
+        return True
+    for fx in template.get("fixtures") or []:
+        r = fx.get("rect")
+        if r and not fx.get("walkable") and r[0] - margin <= x <= r[2] + margin and r[1] - margin <= z <= r[3] + margin:
+            return True
+        for at in fx.get("at") or []:
+            if len(at) >= 2 and math.hypot(x - at[0], z - at[1]) < margin + float(fx.get("r") or 0.3):
+                return True
+    for op in template.get("openings") or []:
+        at = op.get("at") or []
+        if len(at) >= 2 and math.hypot(x - at[0], z - at[1]) < DOOR_CLEAR:
+            return True
+    return False
+
+
+def _fit(x: float, z: float, template: dict, taken: list[tuple[float, float]]) -> list[float]:
+    """锚点撞了（家具/门/墙）或压到已站的人，就按同心方环找最近空位。"""
+    def free(cx: float, cz: float) -> bool:
+        return not _blocked(cx, cz, template) and all(
+            math.hypot(cx - t[0], cz - t[1]) >= ACTOR_GAP for t in taken
+        )
+
+    if free(x, z):
+        return [round(x, 2), round(z, 2)]
+
+    b = template.get("bounds") or {}
+    hw = float(b.get("w") or 6.0) / 2 - ACTOR_R
+    hh = float(b.get("h") or 5.0) / 2 - ACTOR_R
+    for step in range(1, 13):  # 0.2 米一步，最多挪 2.4 米
+        d = 0.2 * step
+        cands = []
+        for k in range(-step, step + 1):
+            cands.append((x + d * k / step, z - d))
+            cands.append((x + d * k / step, z + d))
+            cands.append((x - d, z + d * k / step))
+            cands.append((x + d, z + d * k / step))
+        cands.sort(key=lambda p: math.hypot(p[0] - x, p[1] - z))
+        for cx, cz in cands:
+            cx = max(-hw, min(hw, cx))
+            cz = max(-hh, min(hh, cz))
+            if free(cx, cz):
+                return [round(cx, 2), round(cz, 2)]
+    # 人太多 / 场景太小，就近挪不开：全场景网格扫一遍，至少保证不重叠
+    step = 0.25
+    grid = []
+    z = -hh
+    while z <= hh:
+        x = -hw
+        while x <= hw:
+            grid.append((x, z))
+            x += step
+        z += step
+    grid.sort(key=lambda p: math.hypot(p[0] - x, p[1] - z))
+    for cx, cz in grid:
+        if free(cx, cz):
+            return [round(cx, 2), round(cz, 2)]
+    # 实在挤不下（人太多 / 场景太小）：夹进墙内，至少不穿墙
+    return [round(max(-hw, min(hw, x)), 2), round(max(-hh, min(hh, z)), 2)]
+
+
 def anchors_for(people: list[str], template: dict) -> dict[str, list[float]]:
     anchors = template["anchors"]
     result = {}
+    taken: list[tuple[float, float]] = []
     for index, person in enumerate(people[:10]):
         base = anchors[index % len(anchors)]
         ring = index // len(anchors)
-        result[person] = [
-            round(base[0] + (1.2 * ring if base[0] >= 0 else -1.2 * ring), 2),
-            round(base[1] + (0.9 * ring if base[1] >= 0 else -0.9 * ring), 2),
-            base[2],
-        ]
+        x = base[0] + (1.2 * ring if base[0] >= 0 else -1.2 * ring)
+        z = base[1] + (0.9 * ring if base[1] >= 0 else -0.9 * ring)
+        fx, fz = _fit(x, z, template, taken)
+        taken.append((fx, fz))
+        result[person] = [fx, fz, base[2]]
     return result
 
 
