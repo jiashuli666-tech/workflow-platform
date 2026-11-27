@@ -1,0 +1,117 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""跑一遍测试，确认测试没有写坏生产数据。
+
+为什么需要这个
+--------------
+2026-11-27 上午真出过事故：`tests/test_offline_reset.py` 里的辅助函数
+`_write_store()` 名字像是写 sandbox，实际调的是 `accounts._save_store()`，
+写的是**全局生产路径**。于是每跑一次全量测试，老板的真实账号
+（3 个账号 + 2 个邀请码）就被覆盖成测试夹具。
+
+更糟的是**测试全绿**：断言读的是 sandbox 里 copytree 复制来的副本，
+被改的是生产文件，谁也看不出来。等发现时，老板已经登录不进去了。
+
+这类问题没法靠 review 发现——它只在「跑测试」这个动作里发生，而且不报错。
+所以做成闸门：跑测试前后对比生产数据文件的指纹，变了就报警并还原。
+
+用法：
+
+    py -3.12 tools/check_test_isolation.py            # 跑测试 + 检查隔离
+    py -3.12 tools/check_test_isolation.py --no-tests # 只做快照对比（调试用）
+
+退出码：0 测试通过且生产数据未被动过；1 有问题（已自动还原）。
+"""
+from __future__ import annotations
+
+import hashlib
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "workflow_console" / "data"
+
+# 这些是运行时真实数据，测试绝不允许改动
+PROTECTED_GLOBS = ("accounts.json", "accounts.json.bak", "sessions.json", "flow_jobs.json")
+
+
+def enable_utf8_console() -> None:
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            ctypes.windll.kernel32.SetConsoleOutputCP(65001)
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+
+def snapshot() -> dict[str, tuple[str, bytes]]:
+    """记下受保护文件的指纹和内容（内容留着，出事能立刻还原）。"""
+    out: dict[str, tuple[str, bytes]] = {}
+    for name in PROTECTED_GLOBS:
+        p = DATA / name
+        if p.is_file():
+            raw = p.read_bytes()
+            out[name] = (hashlib.sha256(raw).hexdigest(), raw)
+    return out
+
+
+def main() -> int:
+    enable_utf8_console()
+    run_tests = "--no-tests" not in sys.argv
+
+    if not DATA.is_dir():
+        print(f"没有 {DATA}，跳过")
+        return 0
+
+    before = snapshot()
+    print(f"保护 {len(before)} 个运行时数据文件：{', '.join(sorted(before)) or '(无)'}")
+
+    test_ok = True
+    if run_tests:
+        print("\n跑全量测试…")
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest", "discover", "-s", "tests"],
+            cwd=str(ROOT), capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+        )
+        tail = (proc.stdout or "") + (proc.stderr or "")
+        for line in tail.strip().splitlines()[-8:]:
+            print(f"    {line}")
+        test_ok = proc.returncode == 0
+
+    after = snapshot()
+    changed = [
+        name for name in set(before) | set(after)
+        if before.get(name, ("", b""))[0] != after.get(name, ("", b""))[0]
+    ]
+
+    if not changed:
+        print("\n隔离检查：生产数据没被动过 OK")
+        return 0 if test_ok else 1
+
+    print("\n!! 测试改动了生产数据，已自动还原：")
+    restored = []
+    for name in changed:
+        print(f"   {name}")
+        if name in before:
+            (DATA / name).write_bytes(before[name][1])
+            restored.append(name)
+        else:
+            # 测试新建出来的文件，删掉
+            try:
+                (DATA / name).unlink()
+            except OSError:
+                pass
+    print(f"   已还原 {len(restored)} 个文件")
+    print(
+        "\n原因几乎总是：测试辅助函数用了全局 accounts._save_store() / _save_sessions()，\n"
+        "而它们写的是生产路径。改成直接写 sandbox 里的绝对路径。"
+    )
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

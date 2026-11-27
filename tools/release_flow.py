@@ -128,6 +128,25 @@ def step_check(allow_dirty: bool = False) -> bool:
     return True
 
 
+def step_test_isolation() -> bool:
+    """跑一遍测试，确认测试没写坏生产数据。
+
+    2026-11-27 真出过事故：测试辅助函数调了全局 _save_store()，每跑一次测试
+    就把老板的真实账号覆盖成夹具，而测试全绿（断言读的是 sandbox 副本）。
+    这个检查跑测试前后对比生产数据指纹，变了就报警并自动还原。
+    """
+    step("2b 测试隔离检查（跑一遍测试，确认没写坏生产数据）")
+    rc = subprocess.run(
+        [sys.executable, str(TOOLS / "check_test_isolation.py")],
+        cwd=str(ROOT),
+    ).returncode
+    if rc != 0:
+        bad("测试有问题，或测试改动了生产数据（已自动还原）。修完再发版")
+        return False
+    ok()
+    return True
+
+
 def step_restart(base: str) -> bool:
     step("3 重启 8898 服务")
     running = busy_runs(base)
@@ -337,6 +356,7 @@ def main() -> int:
     ap.add_argument("--no-restart", action="store_true", help="跳过重启服务")
     ap.add_argument("--no-gui", action="store_true", help="打包后不启动 exe 验证界面")
     ap.add_argument("--allow-dirty", action="store_true", help="工作区有未提交改动也放行（包里的内容不对应任何提交，慎用）")
+    ap.add_argument("--no-tests", action="store_true", help="跳过测试隔离检查（不建议）")
     args = ap.parse_args()
 
     started = time.time()
@@ -353,6 +373,8 @@ def _run(args, started: float) -> int:
     if not step_sync():
         return 1
     if not step_check(allow_dirty=args.allow_dirty):
+        return 1
+    if not args.no_tests and not step_test_isolation():
         return 1
     if args.no_restart:
         print("\n    已跳过重启（--no-restart），smoke 可能报版本不一致")

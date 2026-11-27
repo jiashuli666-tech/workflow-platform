@@ -39,12 +39,25 @@ OLD_PASSWORD = "old-password-1"
 
 
 def _write_store(console: Path, with_password: bool = True) -> None:
+    """把夹具写到 console/data/accounts.json。
+
+    **必须直接写这个路径，不能调 accounts._save_store()。**
+    那个函数写的是全局 ACCOUNTS_FILE，也就是生产路径。
+
+    2026-11-27 上午真出过事故：ServiceRunningGuardTest / ResetCommandLineTest
+    没有重定向 ACCOUNTS_FILE 就调了 _write_store，于是每跑一次测试就把老板的
+    真实账号（3 个账号 + 2 个邀请码）覆盖成这个夹具。而且测试还是全绿——
+    断言读的是 sandbox 里 copytree 复制来的副本，被改的是生产文件，看不出异常。
+    """
+    target = console / "data" / "accounts.json"
+    if REPO_ROOT.resolve() in target.resolve().parents:
+        raise RuntimeError(f"拒绝把测试夹具写进仓库目录：{target}")
     salt = "a" * 32
     pw_hash = (
         accounts._hash_password(OLD_PASSWORD, salt, 1000) if with_password else ""
     )
-    (console / "data").mkdir(parents=True, exist_ok=True)
-    accounts._save_store({
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps({
         "version": 1,
         "owner_id": "u_own",
         "users": [{
@@ -58,7 +71,7 @@ def _write_store(console: Path, with_password: bool = True) -> None:
             "created_at": "2026-01-01T00:00:00+08:00",
         }],
         "invites": [],
-    })
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _write_sessions(console: Path) -> None:

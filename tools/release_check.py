@@ -263,6 +263,15 @@ def cmd_check(allow_dirty: bool = False) -> int:
         for line in desk:
             print(f"    {line}")
 
+    print("\n[15] 安装包里的真凭据（账号 / 会话令牌 / 设备令牌，一个都不能有）")
+    secrets_found = check_payload_secrets()
+    if not secrets_found:
+        print("    OK")
+    else:
+        for line in secrets_found:
+            print(f"    {line}")
+        fail += len(secrets_found)
+
     print(f"\n=== 共 {fail} 个阻塞项 ===")
     return 1 if fail else 0
 
@@ -597,6 +606,37 @@ def check_desktop_shortcuts() -> list[str]:
         return []
 
 
+def check_payload_secrets() -> list[str]:
+    """安装包里绝对不能有真凭据。
+
+    2026-11-27 查出来：payload/workflow_console/data/ 里躺着一整个
+    accounts.json（真实账号 + 明文手机号）、sessions.json（14 条未过期的
+    登录令牌，全部在线上有效）、device_agent_token.txt（设备令牌）。
+    它们跟着 `--add-data payload` 被打进安装包——谁拿到安装包，谁就能
+    直接拿会话令牌登进工作台。
+
+    根本原因是 sync 的孤儿清理对 data/ 一路放行，旧文件永远不删。
+    这里再加一道阻塞项，就算哪天清理逻辑又写错，也出不了包。
+    """
+    if not PAYLOAD.is_dir():
+        return []
+    forbidden = {
+        "accounts.json", "accounts.json.bak", "sessions.json",
+        "device_agent_token.txt", "devices.json", "flow_jobs.json",
+    }
+    problems: list[str] = []
+    for p in PAYLOAD.rglob("*"):
+        if not p.is_file():
+            continue
+        if p.name not in forbidden:
+            continue
+        rel = p.relative_to(PAYLOAD)
+        problems.append(
+            f"{rel}: 安装包里带着运行时凭据（{p.stat().st_size} 字节），必须删掉再打包"
+        )
+    return problems
+
+
 def _age_text(seconds: float) -> str:
     if seconds < 3600:
         return f"{int(seconds // 60)} 分钟"
@@ -697,6 +737,15 @@ def cmd_sync() -> int:
         if r in keep:
             continue
         if r.parts and r.parts[0] == RUNTIME_DIR:
+            # data/ 是运行时状态，永远不该进安装包。
+            # 以前这里直接 continue，导致旧的 accounts.json / sessions.json /
+            # device_agent_token.txt 一直躺在 payload 里，跟着打进安装包——
+            # 那里面有真实账号、未过期的登录令牌和设备令牌（2026-11-27 查出）。
+            # 只有 models.json 是例外：新装机器需要一个默认模型清单。
+            if p.name in RUNTIME_KEEP:
+                continue
+            p.unlink()
+            orphans += 1
             continue
         if p.name in TARGET_SPECIFIC or p.name in RUNTIME_KEEP:
             continue
