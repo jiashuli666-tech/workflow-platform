@@ -39,6 +39,7 @@ BAN_REF = ('承接上段', '延续上一镜组', '影调同上段', '光影承�
 BAN_MISC = ('抖音爆款', '清晰地', '清晰可见')
 
 SEQ_MARK = ('①', '②', '③', '④')
+SEQ_MARK_OS = ('⑤', '⑤内心独白')
 OS_CLOSE = ('嘴唇自然闭合',)
 
 
@@ -137,13 +138,17 @@ def main():
                     errs.append('段%d：单镜台词 %d 字 > 35「%s」' % (no, len(m.group(1)), m.group(1)[:20]))
             has_say = '说道' in ln
             has_os = '心想' in ln
-            # 时序标记只约束「现场说话」的镜头：①边说边做/②话音刚落即做/
-            # ③做完才说/④说着说着做，四种都涉及口型与动作的先后关系。
-            # 内心 OS（v6.4 硬约束 2.7）不是现场发声——嘴唇自然闭合、无口型，
-            # 不存在「说和做的时序」，要求它带 ①-④ 是误判。
+            # 时序标记分两套（提示词 v6.4 §5-A + ⑤内心独白）：
+            #   现场说话（说道）→ ①边说边做/②话音刚落即做/③做完才说/④说着说着做
+            #   内心 OS（心想）→ ⑤内心独白 —— OS 是内心音轨、无口型（硬约束 2.7），
+            #   ①-④的「话音与动作时序」对它不适用，标 ①-④ 反而是错的。
+            # 两类不得混标、不得漏标。
             if has_say:
                 if not any(s in ln for s in SEQ_MARK):
                     errs.append('段%d：台词镜缺时序型标记 ①/②/③/④' % no)
+            if has_os:
+                if not any(s in ln for s in SEQ_MARK_OS):
+                    errs.append('段%d：OS 镜缺时序型标记 ⑤内心独白' % no)
             if has_say and has_os:
                 errs.append('段%d：同一镜同时有说道与心想' % no)
             if has_os or '<内心OS>' in ln or '回忆OS' in ln:
