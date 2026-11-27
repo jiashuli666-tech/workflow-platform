@@ -118,6 +118,110 @@ class CoverageJudgementTest(unittest.TestCase):
         self.assertIn("/api/pipeline/state", needs)
 
 
+class GateCoverageTest(unittest.TestCase):
+    """闸挂载检查：这是 2026-11-27 真漏过的地方，必须能抓出来。"""
+
+    GOOD = '''
+class H:
+    def project_gate(self, pid: str, write: bool = False) -> bool:
+        try:
+            project_org.require(uid, pid, role, write=write)
+            return True
+        except project_org.ProjectAccessError as exc:
+            self.send_json({"error": exc.message}, exc.status)
+            return False
+
+    def gate_by_id(self, parsed) -> bool:
+        payload = self.read_json_body()
+        rid = payload.get("id") or (parse_qs(parsed.query).get("id") or [""])[0]
+        pid = run_project_map().get(rid, "")
+        if not pid:
+            return True
+        return self.project_gate(pid, write=True)
+
+    def do_GET(self):
+        if not self.gate_by_id(parsed):
+            return
+        self.send_json({})
+
+    def do_POST(self):
+        if not self.gate_by_id(parsed):
+            return
+        self.send_json({})
+'''
+
+    GET_ONLY = '''
+class H:
+    def gate_by_id(self, parsed) -> bool:
+        rid = (parse_qs(parsed.query).get("id") or [""])[0]
+        pid = run_project_map().get(rid, "")
+        if not pid:
+            return True
+        try:
+            project_org.require(uid, pid, role)
+            return True
+        except project_org.ProjectAccessError as exc:
+            return False
+
+    def do_GET(self):
+        if not self.gate_by_id(parsed):
+            return
+
+    def do_POST(self):
+        self.send_json({})
+'''
+
+    UNUSED = '''
+class H:
+    def project_gate(self, pid: str, write: bool = False) -> bool:
+        project_org.require(uid, pid, role, write=write)
+        return True
+
+    def do_GET(self):
+        self.send_json({})
+
+    def do_POST(self):
+        self.send_json({})
+'''
+
+    def test_good_gate_passes(self) -> None:
+        info = G.gate_coverage(self.GOOD)
+        self.assertTrue(info["get"], "do_GET 挂了闸")
+        self.assertTrue(info["post"], "do_POST 也挂了闸")
+        self.assertTrue(info["reads_body"], "闸读了 POST body")
+        self.assertEqual(info["unused"], [])
+
+    def test_get_only_gate_detected(self) -> None:
+        """只挂 GET 不挂 POST —— 这就是真漏洞的形态。"""
+        info = G.gate_coverage(self.GET_ONLY)
+        self.assertTrue(info["get"])
+        self.assertFalse(info["post"], "应该认出 do_POST 没挂")
+        self.assertFalse(info["reads_body"], "应该认出闸不读 body")
+
+    def test_unused_gate_detected(self) -> None:
+        """定义了闸但一处没调用——看起来有闸，实际没人用。"""
+        info = G.gate_coverage(self.UNUSED)
+        self.assertIn("project_gate", info["unused"])
+        self.assertFalse(info["get"] or info["post"])
+
+    def test_real_server_post_gate_state(self) -> None:
+        """真 server.py：POST 挂没挂闸，如实断言。
+
+        2026-11-27 16:10 实测：GET 被拦 404，POST 用 body 的 run_id 返回 200 + 数据
+        （POST /api/voice/status 拿到了 private 项目的完整 state）。
+        修好 POST 挂闸后，把这条改成 assertTrue(info["post"])。
+        """
+        source = G.SERVER.read_text(encoding="utf-8")
+        info = G.gate_coverage(source)
+        self.assertGreater(info["body_route_count"], 50, "从 body 取 id 的接口应该很多")
+        # 当前事实：POST 未挂闸。这条绿 = 漏洞仍在，工具能看见。
+        # 修好后它会红，提醒把断言反过来——避免「修好了但没人知道」。
+        self.assertFalse(
+            info["post"],
+            "do_POST 现在挂了项目闸——好事！请把这条断言改成 assertTrue(info['post'])",
+        )
+
+
 class RealServerTest(unittest.TestCase):
     """对着真 server.py 数一遍。数字变了说明接口改了，工具或文档要跟着更新。"""
 

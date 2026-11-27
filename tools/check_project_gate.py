@@ -141,6 +141,123 @@ def extract_prefixes(source: str) -> tuple[tuple[str, ...], str]:
     return prefixes, f"从 server.py 读到 {len(prefixes)} 条前缀"
 
 
+def _method_body(lines: list[str], name: str) -> str:
+    """取一个方法的函数体：从它那行到下一个同级（4 空格缩进）def 之前。
+
+    固定字符/行数窗口会跨进下一个方法，导致「闸挂在哪个方法上」判错——
+    2026-11-27 第一版就这么把 require_cloud_auth 认成了项目闸。
+    """
+    index = next(
+        (i for i, line in enumerate(lines) if line.strip().startswith(f"def {name}")),
+        None,
+    )
+    if index is None:
+        return ""
+    end = index + 1
+    while end < len(lines) and not re.match(r"^    def ", lines[end]):
+        end += 1
+    return "\n".join(lines[index:end])
+
+
+def find_gate_functions(source: str) -> list[str]:
+    """找所有项目闸函数名（函数体里调了 project_org.require 的）。
+
+    支持两种实现：前缀表式、按 id 查 run 式。
+    CodeBuddy 的实现不叫 require_project_access，叫 gate_run_by_query；
+    换名字就漏检的话，这个工具等于摆设。所以按「函数体里调了 project_org.require」
+    来认，而不是按名字。函数体按 def 边界截取，不能用固定窗口。
+    """
+    lines = source.splitlines()
+    found = []
+    for line in lines:
+        match = re.match(r"    def (\w+)\(self[^)]*\)\s*->\s*bool:", line)
+        if not match:
+            continue
+        name = match.group(1)
+        body = _method_body(lines, name)
+        if "project_org.require" in body or "ProjectAccessError" in body:
+            found.append(name)
+    return found
+
+
+def gate_coverage(source: str) -> dict:
+    """闸挂在哪几个 HTTP 方法上，读不读 POST body。
+
+    2026-11-27 真踩过：闸只挂在 do_GET，do_POST 一行没挂。
+    结果 GET 被拦（404 项目不存在），POST 用 body 里的 run_id 直接拿到数据：
+        POST /api/voice/status {"id": "<别人的run>"} -> 200 + 完整 state
+    66 个接口从 POST body 取 id，等于大半个后端裸奔。
+
+    还有一类更隐蔽：定义了闸函数（project_gate）但**一处都没调用**——
+    看起来「有闸」，实际没人用。
+    """
+    gates = find_gate_functions(source)
+    lines = source.splitlines()
+
+    # 一层间接：调用了闸函数的方法也算闸（gate_by_id 调 project_gate 这种）。
+    # 只看直接调用会漏掉真正的入口方法。
+    all_methods = [
+        m.group(1) for m in (re.match(r"    def (\w+)\(", line) for line in lines) if m
+    ]
+    indirect = []
+    for name in all_methods:
+        if name in gates:
+            continue
+        body = _method_body(lines, name)
+        if any(f"self.{gate}(" in body for gate in gates):
+            indirect.append(name)
+    entry_gates = list(gates) + indirect
+
+    info = {
+        "gates": gates,
+        "entry_gates": entry_gates,
+        "gate": gates[0] if gates else None,
+        "get": False,
+        "post": False,
+        "reads_body": False,
+        "body_route_count": 0,
+        "unused": [],
+    }
+
+    for method in ("do_GET", "do_POST"):
+        body = _method_body(lines, method)
+        for gate in entry_gates:
+            if f"self.{gate}(" in body:
+                info["get" if method == "do_GET" else "post"] = True
+                if method == "do_POST":
+                    info["gate"] = gate
+
+    # 读不读 body：看闸函数自己和它的间接入口
+    for gate in entry_gates:
+        gate_body = _method_body(lines, gate)
+        if re.search(r"read_json_body|self\._payload|self\.body_cache", gate_body):
+            info["reads_body"] = True
+            break
+
+    # 定义了但全代码里没有调用点（除了定义那一行）的闸函数
+    for gate in gates:
+        calls = [line for line in lines if re.search(rf"self\.{gate}\(", line)]
+        if not calls:
+            info["unused"].append(gate)
+
+    # 数一下有多少路由从 body 取 id（这些接口如果闸不读 body，就全漏）
+    starts = []
+    for index, line in enumerate(lines):
+        match = re.search(r'parsed\.path\s*==\s*"(/api/[^"]*)"', line)
+        if match:
+            starts.append((index, match.group(1)))
+    count = 0
+    for position, (index, _path) in enumerate(starts):
+        nxt = starts[position + 1][0] if position + 1 < len(starts) else len(lines)
+        body = "\n".join(lines[index:min(nxt, index + 40)])
+        if "read_json_body" in body and re.search(
+            r'payload\.get\(\s*["\'](id|run_id|project_id)["\']', body
+        ):
+            count += 1
+    info["body_route_count"] = count
+    return info
+
+
 def covered(path: str, prefixes: tuple[str, ...]) -> bool:
     return any(path.startswith(p) for p in prefixes)
 
@@ -214,9 +331,28 @@ def main() -> int:
     source = SERVER.read_text(encoding="utf-8")
     routes = extract_routes(source)
     prefixes, prefix_note = extract_prefixes(source)
+    coverage = gate_coverage(source)
 
     print(f"server.py 路由 {len(routes)} 个（去重后 {len({r['path'] for r in routes})} 个）")
     print(f"前缀表：{prefix_note}")
+
+    # 闸挂载情况：这是 2026-11-27 出过真漏洞的地方（只挂 GET，POST 裸奔）
+    if coverage["gates"]:
+        print(f"闸函数：{', '.join(coverage['gates'])}")
+        print(
+            "  挂载：do_GET=%s  do_POST=%s  读 POST body=%s"
+            % (
+                "是" if coverage["get"] else "**否**",
+                "是" if coverage["post"] else "**否**",
+                "是" if coverage["reads_body"] else "**否**",
+            )
+        )
+        print(f"  从 POST body 取 id 的接口：{coverage['body_route_count']} 个")
+        if coverage["unused"]:
+            print(f"  !! 定义了但一处没调用：{', '.join(coverage['unused'])}（有闸没人用）")
+    else:
+        print("闸函数：未找到（没有函数调 project_org.require）")
+    print()
 
     counts = {}
     for route in routes:
@@ -270,7 +406,24 @@ def main() -> int:
             print(f"   {line}")
         print()
 
-    if not prefixes:
+    # 闸是否真在守东西。两种实现（前缀表 / 按 id 查 run）都认，
+    # 但必须同时满足：挂到 do_POST + 读 body（66 个接口从 body 取 id）。
+    gate_installed = bool(coverage["gates"] and (coverage["get"] or coverage["post"]))
+    gate_problems = []
+    if gate_installed:
+        if not coverage["post"]:
+            gate_problems.append(
+                f"闸只挂在 do_GET，do_POST 没挂 —— "
+                f"{coverage['body_route_count']} 个接口从 POST body 取 id，全部绕过"
+            )
+        if not coverage["reads_body"]:
+            gate_problems.append(
+                "闸不读 POST body —— body 里的 id/run_id 判不到"
+            )
+    for name in coverage.get("unused") or []:
+        gate_problems.append(f"{name} 定义了但一处没调用（有闸没人用）")
+
+    if not gate_installed:
         print("!! 闸还没安装（M1 未落地）。下面是 M1 必须覆盖的清单：")
         by_prefix = {}
         for path, route in sorted(uniq_needs.items()):
@@ -281,6 +434,21 @@ def main() -> int:
             for path in by_prefix[top]:
                 print(f"      {path}")
         print(f"\n合计 {len(uniq_needs)} 个接口需要过闸。")
+        return 0
+
+    if gate_problems:
+        print(f"!! 闸挂了但漏了口（{len(gate_problems)} 处）：")
+        for line in gate_problems:
+            print(f"   {line}")
+        print()
+
+    if not prefixes:
+        # 闸不是前缀表实现（比如按 id 查 run），覆盖检查改看闸函数本身
+        print("需要过闸的接口：%d 个" % len(uniq_needs))
+        print("（闸不是前缀表实现，逐接口覆盖由闸函数运行时判定；此处只查挂载完整性）")
+        if gate_problems:
+            return 1
+        print("\n闸挂载检查：GET/POST 都挂了 OK")
         return 0
 
     leaks = [r for p, r in uniq_needs.items() if not covered(p, prefixes)]
