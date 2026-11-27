@@ -32,6 +32,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -266,6 +267,46 @@ def is_global(path: str) -> bool:
     return any(path.startswith(p) for p in GLOBAL_DOMAINS)
 
 
+def check_name_as_key() -> list[str]:
+    """项目名被当成关联键的地方。
+
+    老板 2026-11-27 16:20：「每个项目就是一个短剧名」——方向对，但项目名
+    一旦同时承担「显示名」和「关联键」两个职责，老板想改个好看的名字就会断。
+    实测（临时副本改名「听懂动物语言」，run 里的 drama 不变）：
+      - srt_check.py:41   精确匹配 name == ctx.drama  → 找不到，拿不到成片目录
+      - zizi.py:64        精确匹配 name == name       → 找不到，字字动画连不上项目
+      - delivery_pack.py  模糊匹配（最长包含）        → 碰巧还能找到，
+        但改成短名（如「听懂」）而另一部剧也含这两个字时会串到错的剧——
+        发布索引把别人的数据列出来，比找不到更糟。
+
+    这里只报位置，不改代码（executors/ 和 zizi.py 都有主）。
+    等关联改成按 project_id 之后，这份清单应该清空。
+    """
+    targets = (
+        "workflow_console/executors/srt_check.py",
+        "workflow_console/executors/delivery_pack.py",
+        "workflow_console/executors/release.py",
+        "workflow_console/zizi.py",
+    )
+    hits = []
+    for rel in targets:
+        path = ROOT / rel.replace("/", os.sep)
+        if not path.is_file():
+            continue
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except Exception:
+            continue
+        for number, line in enumerate(lines, 1):
+            exact = re.search(r'get\(\s*["\']name["\']\s*\)\s*==|==\s*ctx\.drama', line)
+            fuzzy = "_find_project(" in line and "def " not in line
+            if exact:
+                hits.append(f"{rel}:{number}  精确匹配项目名（改名即断）")
+            elif fuzzy:
+                hits.append(f"{rel}:{number}  按名字模糊匹配（改名可能串剧）")
+    return hits
+
+
 def check_project_cards() -> list[str]:
     """项目卡数据健康：paths 为空会让统计数成「当前目录」。
 
@@ -405,6 +446,14 @@ def main() -> int:
         for line in card_problems:
             print(f"   {line}")
         print()
+
+    # 项目名被当关联键：老板想改项目名时会断，列出来给负责的人
+    name_hits = check_name_as_key()
+    if name_hits:
+        print(f"项目名被当成关联键的地方（{len(name_hits)} 处，改名会断）：")
+        for line in name_hits:
+            print(f"   {line}")
+        print("   改成按 run 的 project_id 关联后，这份清单才会清空。\n")
 
     # 闸是否真在守东西。两种实现（前缀表 / 按 id 查 run）都认，
     # 但必须同时满足：挂到 do_POST + 读 body（66 个接口从 body 取 id）。
