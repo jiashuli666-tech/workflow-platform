@@ -1581,6 +1581,18 @@ def pending_direct_invites(user_id: str) -> list[dict]:
 
 
 def project_pending_invites(project_id: str) -> list[dict]:
+    """按项目查待回复邀请（头像墙用）。
+
+    实现在 direct_invites.py，这里只做转发：server.py 那边调的是 accounts 这个名字，
+    两边各写一份必然跑偏，所以保留唯一实现 + 一个薄转发。
+    延迟 import 是为了避开 accounts <-> direct_invites 的循环依赖。
+    """
+    import direct_invites
+
+    return direct_invites.project_pending_invites(project_id)
+
+
+def project_pending_invites(project_id: str) -> list[dict]:
     """某部剧里还没回复的点名邀请，供头像墙区分「已邀请待回复」。
 
     只读：过期项在这里跳过但不写盘。过期状态由 pending_direct_invites

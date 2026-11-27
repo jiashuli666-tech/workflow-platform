@@ -533,7 +533,6 @@ function applyAccountUser(user, session = null) {
     $("account-title-input").value = user.title || "";
     $("account-team-input").value = user.team_name || "我的工作台";
     $("account-email-input").value = user.email || "";
-    $("account-phone-input").value = user.phone || "";
     $("account-color-input").value = user.avatar_color || "#72867a";
     $("account-password-note").textContent = user.has_password
       ? "密码已设置。修改密码需要输入当前密码。"
@@ -1221,6 +1220,50 @@ function inviteQueue() {
   return state.pendingInvites;
 }
 
+// SSE 实时通道：对方正好开着工作台时秒弹；不在线靠 pending_invites 补弹。
+// EventSource 不能自定义请求头，服务端对这条路径额外认 ?token=。
+function connectTeamEvents() {
+  if (state.teamEvents || typeof EventSource !== "function") return;
+  const token = accountToken();
+  if (!token) return;
+  let source;
+  try {
+    source = new EventSource(`/api/team/events?token=${encodeURIComponent(token)}`);
+  } catch {
+    return;
+  }
+  state.teamEvents = source;
+  const read = (event) => {
+    try {
+      return JSON.parse(event.data || "{}");
+    } catch {
+      return null;
+    }
+  };
+  source.addEventListener("hello", (event) => {
+    const payload = read(event);
+    if (Array.isArray(payload?.pending_invites)) offerPendingInvites(payload.pending_invites);
+  });
+  source.addEventListener("invite", (event) => {
+    const payload = read(event);
+    const invite = payload?.data || payload;
+    if (invite?.invite_id) offerPendingInvites([invite]);
+  });
+  source.addEventListener("invite_answer", (event) => {
+    const payload = read(event);
+    const invite = payload?.data || payload;
+    if (!invite) return;
+    const who = invite.target_name || "对方";
+    const where = invite.project_title || "项目";
+    if (invite.status === "accepted") toast(`${who} 已接受，加入了《${where}》`);
+    else if (invite.status === "declined") toast(`${who} 婉拒了加入《${where}》`);
+    const modal = $("project-invite-modal");
+    if (modal && !modal.classList.contains("hidden")) void openProjectInvite();
+  });
+  // 断线不用手动 close，浏览器会自己重连；close 了就再也不连了
+  source.onerror = () => {};
+}
+
 function offerPendingInvites(items) {
   if (!Array.isArray(items) || !items.length) return;
   const queue = inviteQueue();
@@ -1412,6 +1455,7 @@ function renderTeam(data) {
   }
   state.team = data;
   offerPendingInvites(data.pending_invites);
+  connectTeamEvents();
 }
 
 async function loadTeam() {
@@ -1558,7 +1602,9 @@ async function saveAccountProfile() {
         title: $("account-title-input").value.trim(),
         team_name: $("account-team-input").value.trim(),
         email: $("account-email-input").value.trim(),
-        phone: $("account-phone-input").value.trim(),
+        // 手机号字段已从界面移除（账号只按用户名 + 密码 / 邀请码走），
+        // 这里固定送空串，保存时把历史残留值一并清掉。
+        phone: "",
         avatar_color: $("account-color-input").value,
       }),
     });
