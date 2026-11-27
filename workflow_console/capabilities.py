@@ -763,10 +763,13 @@ def _model_task(capability: dict, args: dict) -> dict:
         _write_progress_file(progress_path, progress_stage, step, percent, message)
 
     mark("input", 8, "读取剧本与提示词")
+    # 提示词允许目录：随仓库/安装包走的 prompts/ + 开发机 manju 外部副本。
+    # 只认 MANJU 的话，同事机器上 prompt_paths 解析到安装目录内就会
+    # 被「不在允许目录内」拦死——团队版主链路里两个模型工序全废。
     prompt_path, error = _require_path(
         capability.get("prompt", ""),
         "提示词",
-        [MANJU / "00_流程文档"],
+        [BASE / "prompts", MANJU / "00_流程文档"],
     )
     if error:
         return {"ok": False, "error": error}
