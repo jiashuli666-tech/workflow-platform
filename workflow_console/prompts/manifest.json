@@ -1,0 +1,43 @@
+{
+  "note": "提资产/分镜 的提示词随包发布；换版本时改这里，不要只改开发机 manju_workspace 下的外部副本",
+  "source_root": "D:\\我的文件\\AI模型工作区\\Codex工作区\\工作区\\manju_workspace",
+  "captured_at": "2026-11-27",
+  "prompts": [
+    {
+      "key": "PROMPT_3D_ASSET",
+      "file": "00_流程文档/01_提示词/3D漫/资产提取/3D漫资产提取_V16.3_四栏服装结构版.txt",
+      "bytes": 33444,
+      "sha256": "7426f45f922c8bf2"
+    },
+    {
+      "key": "PROMPT_REAL_ASSET",
+      "file": "00_流程文档/01_提示词/仿真人/资产提取/仿真人资产提取_V16.5-R_真人写实版.txt",
+      "bytes": 41818,
+      "sha256": "237fbac8afd63853"
+    },
+    {
+      "key": "PROMPT_3D_STORYBOARD",
+      "file": "00_流程文档/01_提示词/3D漫/分镜/3D漫剧分镜脚本_v2.12_预演锚定版.txt",
+      "bytes": 98520,
+      "sha256": "4b324b008ee8bab9"
+    },
+    {
+      "key": "PROMPT_REAL_STORYBOARD",
+      "file": "00_流程文档/01_提示词/仿真人/分镜/竖屏仿真人分镜_v6.4_时序绑定版.txt",
+      "bytes": 76104,
+      "sha256": "5f2f7da6e8805f77"
+    },
+    {
+      "key": "PROMPT_3D_STORYBOARD_REPAIR",
+      "file": "00_流程文档/01_提示词/3D漫/分镜/3D漫分镜_质检定向修复_v1.0.txt",
+      "bytes": 2039,
+      "sha256": "a32df7e45d64f746"
+    },
+    {
+      "key": "PROMPT_REAL_STORYBOARD_REPAIR",
+      "file": "00_流程文档/01_提示词/仿真人/分镜/仿真人分镜_质检定向修复_v1.0.txt",
+      "bytes": 2264,
+      "sha256": "1dba1ed3fa83f9c1"
+    }
+  ]
+}
