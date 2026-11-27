@@ -8681,6 +8681,11 @@ def _generate_storyboard_episode(run_id: str, episode: int, model: str | None) -
     raw_content = target.read_text(encoding="utf-8")
     content = _normalize_storyboard_content(state, raw_content, episode)
     content = re.sub(r'(?m)^[ \t]*【提示[：:].*?】[ \t]*\r?\n?', '', content)
+    # 与单集出分镜保持一致：仿真人必须过后处理（补时序标记 / 逐字还原台词 / 段尾三行）
+    if state.get("style") == "real" or state.get("style_dir") == "仿真人":
+        content = _postprocess_real_storyboard(
+            content, episode_file.read_text(encoding="utf-8")
+        )
     if content != raw_content:
         target.write_text(content, encoding="utf-8")
     return {
@@ -9301,12 +9306,15 @@ def _ensure_timing_marks(text: str) -> str:
             line.startswith("镜头")
             and not line.startswith("镜头内容")
             and ("说道" in line or "心想" in line)
-            and not re.search(r"[①②③④]", line)
+            and not re.search(r"[①②③④⑤]", line)
         ):
+            # 现场说话 → ①-④（默认①边说边做）；内心 OS → ⑤内心独白。
+            # 两者语义不同，不能混标（提示词 §5-A）。
+            default_mark = "⑤" if ("心想" in line and "说道" not in line) else "①"
             match = re.search(r"(说道|心想)\s*（([^）]*)）", line)
             if match:
                 emotion = match.group(2).strip()
-                mark = f"{emotion}·①" if emotion else "①"
+                mark = f"{emotion}·{default_mark}" if emotion else default_mark
                 line = (
                     line[: match.start()]
                     + f"{match.group(1)}（{mark}）"
@@ -9317,7 +9325,7 @@ def _ensure_timing_marks(text: str) -> str:
                 if match:
                     line = (
                         line[: match.end()]
-                        + "（①）"
+                        + f"（{default_mark}）"
                         + line[match.end() :]
                     )
         lines.append(line)
@@ -9389,11 +9397,55 @@ def _fix_at_spacing(text: str) -> str:
     return text.replace("｜@", "｜ @").replace("·@", "· @")
 
 
+def _normalize_os_shots(text: str) -> str:
+    """内心 OS 镜的两处口径统一。
+
+    1. 嘴唇闭合写法：模型常写「唇部自然闭合」「唇部闭合」「唇部闭合放松」，
+       质检器只认「嘴唇自然闭合」这一个词，写法一变就判成缺约束。
+       这里统一成标准写法，不改变语义。
+    2. 时序标记混标：模型会把 ⑤ 和 ① 一起写（⑤内心独白·①），
+       但 ① 以现场发声为前提，OS 没有口型，两类不得混标（提示词 §5-A）。
+       统一收敛成只留 ⑤。
+    """
+    lines = []
+    for line in text.splitlines():
+        if line.startswith("镜头") and not line.startswith("镜头内容") and "心想" in line:
+            # 唇部闭合写法统一
+            line = re.sub(
+                r"唇部\s*自然闭合[^，,、；;]*",
+                "嘴唇自然闭合",
+                line,
+            )
+            line = re.sub(
+                r"唇部\s*闭合(?!\s*放松)",
+                "嘴唇自然闭合",
+                line,
+            )
+            line = re.sub(
+                r"嘴唇\s*闭合(?!\s*自然)",
+                "嘴唇自然闭合",
+                line,
+            )
+            # 混标收敛：把 ⑤ 后面多余的 ①-④ 去掉
+            def _dedupe(match):
+                inner = match.group(1)
+                if "⑤" not in inner:
+                    return match.group(0)
+                inner = re.sub(r"[①②③④]", "", inner)
+                inner = re.sub(r"·{2,}", "·", inner).strip("·")
+                return f"心想（{inner}）"
+
+            line = re.sub(r"心想（([^）]*)）", _dedupe, line)
+        lines.append(line)
+    return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+
+
 def _postprocess_real_storyboard(text: str, script_text: str) -> str:
     prefix, segments = _split_storyboard_segments(text)
     processed = []
     for number, segment in segments:
         segment = _ensure_timing_marks(segment)
+        segment = _normalize_os_shots(segment)
         segment = _sanitize_real_body(segment)
         segment = _restore_script_dialogues(segment, script_text)
         segment = _ensure_real_tail(segment)
@@ -10501,6 +10553,13 @@ def _run_stage_impl(
             # 走成功路径时这里是 UnboundLocalError（出分镜必崩）。
             fresh = _load(run_id) or state
             content = _normalize_storyboard_content(fresh, raw_content, ep_num)
+            # 仿真人分镜必须过一遍后处理：补时序标记 ①/②/③/④、按剧本逐字还原台词、
+            # 补齐段尾三行。这些函数原来只在「针对性修复」里调用，正常出分镜没接，
+            # 导致 14 条说道镜缺时序标记 + 台词括号情绪被吞，质检必挂。
+            if fresh.get("style") == "real" or fresh.get("style_dir") == "仿真人":
+                content = _postprocess_real_storyboard(
+                    content, episode_file.read_text(encoding="utf-8")
+                )
             if content != raw_content:
                 staging_storyboard.write_text(content, encoding="utf-8")
             _set_stage(
