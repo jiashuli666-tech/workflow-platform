@@ -36,6 +36,57 @@ DATA = ROOT / "workflow_console" / "data"
 PROTECTED_GLOBS = ("accounts.json", "accounts.json.bak", "sessions.json", "flow_jobs.json")
 
 
+def external_db_paths() -> list[Path]:
+    """生产寒霜库（sqlite + wal + shm）。
+
+    为什么单独盯着它：`workflow_console/data/` 之外的重数据，原来一道闸都没有。
+    测试里只要误碰一次 config.HANSHUANG_DB，写的就是老板真实那 170MB 库——
+    比账号事故重得多，而且没有任何备份机制会自动兜。
+    路径从 config.json 的 paths.hanshuang_db 读（和 config.py 同一来源）。
+    """
+    cfg = ROOT / "workflow_console" / "config.json"
+    try:
+        import json
+
+        data = json.loads(cfg.read_text(encoding="utf-8"))
+        raw = str((data.get("paths") or {}).get("hanshuang_db") or "").strip()
+    except Exception:
+        return []
+    if not raw:
+        return []
+    base = Path(raw)
+    if base.is_dir():
+        base = base / "hanshuangai.db"
+    return [base, Path(str(base) + "-wal"), Path(str(base) + "-shm")]
+
+
+def hanshuang_running() -> bool:
+    """寒霜进程在跑的时候，库文件本来就会变——那种情况不能算测试的错。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        out = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq 寒霜AI.exe", "/NH"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=20,
+        )
+        return "寒霜AI.exe" in (out.stdout or "")
+    except Exception:
+        return False
+
+
+def external_snapshot() -> dict[str, tuple[int, int]]:
+    """只记 mtime + 大小：170MB 的库每次跑测试都全量哈希太慢，也读不准。"""
+    out: dict[str, tuple[int, int]] = {}
+    for p in external_db_paths():
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        out[str(p)] = (st.st_mtime_ns, st.st_size)
+    return out
+
+
 def enable_utf8_console() -> None:
     try:
         if sys.platform == "win32":
@@ -69,6 +120,12 @@ def main() -> int:
     before = snapshot()
     print(f"保护 {len(before)} 个运行时数据文件：{', '.join(sorted(before)) or '(无)'}")
 
+    ext_before = external_snapshot()
+    ext_was_running = hanshuang_running()
+    if ext_before:
+        state = "运行中（库文件本来就会变，只提醒）" if ext_was_running else "未运行"
+        print(f"同时盯着寒霜生产库 {len(ext_before)} 个文件（寒霜{state}）")
+
     test_ok = True
     if run_tests:
         print("\n跑全量测试…")
@@ -87,6 +144,27 @@ def main() -> int:
         name for name in set(before) | set(after)
         if before.get(name, ("", b""))[0] != after.get(name, ("", b""))[0]
     ]
+
+    ext_after = external_snapshot()
+    ext_changed = [
+        path for path in set(ext_before) | set(ext_after)
+        if ext_before.get(path) != ext_after.get(path)
+    ]
+    if ext_changed:
+        print("\n!! 跑测试期间寒霜生产库变了：")
+        for path in ext_changed:
+            print(f"   {path}")
+        if ext_was_running or hanshuang_running():
+            print(
+                "   寒霜当时在运行，无法归因到测试；请人工核对这几条是否只是寒霜自己的写入。"
+            )
+        else:
+            print(
+                "   寒霜没在运行，所以是测试/脚本写进去的。\n"
+                "   **故意不自动还原**：170MB 的 sqlite 库直接覆盖会连 -wal 一起搞坏，\n"
+                "   请从 workflow_console/data/../_备份/寒霜 里挑最近一份手工恢复。"
+            )
+            return 1
 
     if not changed:
         print("\n隔离检查：生产数据没被动过 OK")
