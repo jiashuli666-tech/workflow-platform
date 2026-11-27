@@ -131,21 +131,73 @@ def step_check(allow_dirty: bool = False) -> bool:
     return True
 
 
+def source_fingerprint() -> dict[str, tuple[int, int]]:
+    """工作区源码文件的 (mtime_ns, size) 指纹。
+
+    为什么需要：2026-11-27 发版时 2b 随机红了 3 次（跑 5 次红 3 次），
+    单跑又是绿的。根因不是测试坏，是**别人同时在改文件**——守卫扫到写了一半的
+    文件，或者 payload 同步时源码已经变了。这种红会让人以为测试有问题，
+    更糟的是有人会「重跑一下绿了就算过」，把真问题重跑没了。
+    """
+    out: dict[str, tuple[int, int]] = {}
+    roots = (ROOT / "workflow_console", ROOT / "tests", ROOT / "tools")
+    for base in roots:
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*.py"):
+            if "__pycache__" in path.parts:
+                continue
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            out[str(path.relative_to(ROOT))] = (st.st_mtime_ns, st.st_size)
+    return out
+
+
 def step_test_isolation() -> bool:
     """跑一遍测试，确认测试没写坏生产数据。
 
     2026-11-27 真出过事故：测试辅助函数调了全局 _save_store()，每跑一次测试
     就把老板的真实账号覆盖成夹具，而测试全绿（断言读的是 sandbox 副本）。
     这个检查跑测试前后对比生产数据指纹，变了就报警并自动还原。
+
+    另外对比源码指纹：测试期间如果有别人的改动落地，这次结果就不可信——
+    绿了可能是运气，红了可能是扫到半截文件。两种情况都要说清楚，不能让人猜。
     """
     step("2b 测试隔离检查（跑一遍测试，确认没写坏生产数据）")
+    before = source_fingerprint()
     rc = subprocess.run(
         [sys.executable, str(TOOLS / "check_test_isolation.py")],
         cwd=str(ROOT),
     ).returncode
+    after = source_fingerprint()
+
+    touched = sorted(
+        name for name in set(before) | set(after)
+        if before.get(name) != after.get(name)
+    )
+    if touched:
+        print(f"    注意：2b 期间有 {len(touched)} 个源码文件发生变化：")
+        for name in touched[:6]:
+            print(f"      {name}")
+        if len(touched) > 6:
+            print(f"      … 还有 {len(touched) - 6} 个")
+
     if rc != 0:
-        bad("测试有问题，或测试改动了生产数据（已自动还原）。修完再发版")
+        if touched:
+            bad(
+                "测试没过，而且这期间有人改了源码——结果不可信。"
+                "等对方提交、工作区安静后重跑，别直接判定测试坏了"
+            )
+        else:
+            bad("测试有问题，或测试改动了生产数据（已自动还原）。修完再发版")
         return False
+
+    if touched:
+        print(
+            "    提醒：这次是绿的，但期间有并发改动。要严格确认请等安静后重跑一次。"
+        )
     ok()
     return True
 
