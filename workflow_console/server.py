@@ -786,6 +786,13 @@ class Handler(SimpleHTTPRequestHandler):
             self._payload = {}
             return self._payload
         length = int(self.headers.get("Content-Length", "0") or 0)
+        if self.headers.get("Content-Length") is None:
+            # 没有 Content-Length（典型是 chunked）：算不出该读多少，
+            # 这里读到的是 0 字节，但 socket 里还有整段 body。
+            # 打个标记让 discard_request_body 直接断开连接，别假装读过了。
+            self._body_unreadable = True
+            self._payload = {}
+            return self._payload
         raw = self.rfile.read(length) if length > 0 else b""
         # 读过了就打标记：哪怕下面 json.loads 抛异常，也不能再读第二遍
         self._body_drained = True
@@ -813,15 +820,34 @@ class Handler(SimpleHTTPRequestHandler):
         会进来两次。第二次若还去读，读的就是下一个请求的字节（实测把 401 后的
         GET 整条吞掉，连接直接断）。所以读完立刻打标记。
         """
+        if getattr(self, "_body_unreadable", False):
+            # 没有 Content-Length / 分块传输：剩余多少算不出来，读不了就断开
+            self.close_connection = True
+            return
         if getattr(self, "_payload", None) is not None:
             return
         if getattr(self, "_body_drained", False):
             return
-        try:
-            length = int(self.headers.get("Content-Length", "0") or 0)
-        except ValueError:
-            length = 0
         self._body_drained = True
+        # 分块传输（Transfer-Encoding: chunked）没有 Content-Length，
+        # 剩余多少字节算不出来 —— 读不了就只能断开，绝不能把 body 留在
+        # socket 里。浏览器的 keepalive fetch、被取消的请求会走 chunked，
+        # 这正是「修了四轮还漏一次」的那条：前面四轮补的都是「哪个分支忘了读」，
+        # 没覆盖「读不了的时候该怎么办」。日志里同一条畸形请求出现 730 次。
+        if "chunked" in str(self.headers.get("Transfer-Encoding", "") or "").lower():
+            self.close_connection = True
+            return
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            # POST 既没有 Content-Length 也没有 chunked：长度未知，不猜，断开
+            if str(getattr(self, "command", "")).upper() == "POST":
+                self.close_connection = True
+            return
+        try:
+            length = int(raw_length or 0)
+        except ValueError:
+            self.close_connection = True
+            return
         if length <= 0:
             return
         if length > 1_000_000:
