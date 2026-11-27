@@ -726,7 +726,9 @@ class Handler(SimpleHTTPRequestHandler):
                 401,
             )
             return
-        subscriber = accounts.subscribe_events()
+        subscriber = accounts.subscribe_events(
+            str((session.get("user") or {}).get("id") or "")
+        )
         try:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
