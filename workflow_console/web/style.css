@@ -8613,3 +8613,22 @@ body {
 .group-title {
   font-size: 11.5px;
 }
+
+/* ===== C3 追加：面板圆角统一到 --radius-xl（专业工具口径） =====
+   .action-card / .modal-card 原是 24px 的旧 iOS 胶囊感，
+   .project-menu 13px、.popover 10px、.agent-popover 16px 各写一套。
+   统一收 10px，明暗一致。胶囊类与输入条不受影响。 */
+.action-card,
+.modal-card,
+.project-menu,
+.popover,
+.agent-popover,
+.project-menu-list {
+  border-radius: var(--radius-xl);
+}
+
+/* 弹窗里的卡片用更小一档，避免套娃时内外一样圆 */
+.modal-card .action-card,
+.modal-card .action-card:last-child {
+  border-radius: var(--radius-lg);
+}
