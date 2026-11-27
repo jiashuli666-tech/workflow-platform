@@ -177,12 +177,19 @@ def summary_for(project: dict, user_id: str, global_role: str = "") -> dict:
 
 
 def _count_files(path: Path) -> int:
+    # Path("") 等于 Path(".")（当前目录）——Python 语言事实，不是常识。
+    # 项目卡 paths 缺失时 paths.get(key,"") 会构造出它，必须当「没有数据」，
+    # 否则会把当前工作目录的文件数当成项目数据（20261127 假计数事故）。
+    if path == Path(".") or not str(path).strip():
+        return 0
     if not path.exists():
         return 0
     return sum(1 for item in path.rglob("*") if item.is_file())
 
 
 def _first_files(path: Path, limit: int = 8) -> list[str]:
+    if path == Path(".") or not str(path).strip():
+        return []
     if not path.exists():
         return []
     files = sorted(item.name for item in path.rglob("*") if item.is_file())

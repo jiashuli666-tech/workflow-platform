@@ -110,11 +110,16 @@
     "episodes": 0,
     "status": "进行中",
     "stage": "",
-    "summary": "",
+    "summary": "由流水线 run 反建的项目卡（M1 迁移），路径取自 run 状态。",
     "blockers": [],
     "owner_id": "",
     "visibility": "team",
-    "paths": {},
+    "paths": {
+      "script_dir": "D:\\我的文件\\AI模型工作区\\Codex工作区\\工作区\\manju_workspace\\01_剧本库\\退婚还想让本小姐当妾_第一季\\分集TXT",
+      "asset_dir": "D:\\我的文件\\AI模型工作区\\Codex工作区\\工作区\\manju_workspace\\02_资产库\\仿真人\\退婚还想让本小姐当妾_第一季",
+      "storyboard_dir": "D:\\我的文件\\AI模型工作区\\Codex工作区\\工作区\\manju_workspace\\03_分镜脚本\\仿真人\\退婚还想让本小姐当妾_第一季",
+      "deliver_dir": ""
+    },
     "created_at": "2026-11-27T15:51:50+08:00",
     "created_by": ""
   },
@@ -126,11 +131,16 @@
     "episodes": 0,
     "status": "进行中",
     "stage": "",
-    "summary": "",
+    "summary": "由流水线 run 反建的项目卡（M1 迁移），路径取自 run 状态。",
     "blockers": [],
     "owner_id": "",
     "visibility": "team",
-    "paths": {},
+    "paths": {
+      "script_dir": "D:\\我的文件\\AI模型工作区\\Codex工作区\\工作区\\manju_workspace\\01_剧本库\\听懂动物语言：我成了管理局常客(1)\\分集TXT",
+      "asset_dir": "D:\\我的文件\\AI模型工作区\\Codex工作区\\工作区\\manju_workspace\\02_资产库\\3D漫\\听懂动物语言：我成了管理局常客(1)",
+      "storyboard_dir": "D:\\我的文件\\AI模型工作区\\Codex工作区\\工作区\\manju_workspace\\03_分镜脚本\\3D漫\\听懂动物语言：我成了管理局常客(1)",
+      "deliver_dir": ""
+    },
     "created_at": "2026-11-27T15:52:39+08:00",
     "created_by": ""
   }
