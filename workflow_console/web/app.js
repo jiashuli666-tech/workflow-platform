@@ -7809,6 +7809,8 @@ async function loadBlueprint() {
   }
 }
 
+// run 列表按项目权限过滤（契约：/api/projects 每项带 my_role/owner/members，
+// /api/pipeline/runs 每项带 project_id；两者在后端 M1 已落地）。
 async function loadRuns(preferredId = null) {
   try {
     // 项目级协同（M1 契约第 2 条）：run 列表按项目归属过滤，
@@ -7833,7 +7835,7 @@ async function loadRuns(preferredId = null) {
       if (project) {
         run.my_role = project.my_role || "";
         run.owner_id = project.owner_id || "";
-        run.members = project.members || [];
+        run.members = Array.isArray(project.members) ? project.members : [];
       }
     }
     state.runs = runs;
