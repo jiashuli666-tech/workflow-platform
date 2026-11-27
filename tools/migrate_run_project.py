@@ -36,6 +36,19 @@ def _safe_name(name: str) -> str:
     return re.sub(r"[^\w一-鿿]+", "_", name)[:40].strip("_")
 
 
+def _global_owner_id() -> str:
+    """全局 owner 的 user_id，反建的项目卡归他（老板）。"""
+    accounts_file = ROOT / "workflow_console" / "data" / "accounts.json"
+    try:
+        store = json.loads(accounts_file.read_text(encoding="utf-8"))
+        for user in store.get("users") or []:
+            if user.get("role") == "owner":
+                return str(user.get("id") or "")
+    except Exception:
+        pass
+    return ""
+
+
 def main() -> int:
     dry = "--dry-run" in sys.argv
 
@@ -91,7 +104,7 @@ def main() -> int:
             drama = state["drama"]
             result = projects.create_project(
                 drama, state.get("style") or "real",
-                owner_id="", visibility="team",
+                owner_id=_global_owner_id(), visibility="team",
             )
             if not result.get("ok"):
                 print(f"  !! 反建失败（{drama}）：{result.get('error')}，跳过该 run")
