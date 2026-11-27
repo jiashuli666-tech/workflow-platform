@@ -42,6 +42,7 @@ import device_registry
 import hanshuang_import
 import model_registry
 import pipeline
+import project_org
 import projects
 import voice_workbench
 import video_qc
@@ -502,7 +503,15 @@ class Handler(SimpleHTTPRequestHandler):
             return True
         session = self.require_session(parsed)
         if session.get("ok"):
-            role = str((session.get("user") or {}).get("role") or "")
+            user = session.get("user") or {}
+            # 项目级权限闸要用到当前用户：解析一次留在这里，后面的路由直接读，
+            # 别每个接口都重新读 token + 磁盘。
+            self._actor = {
+                "user_id": str(user.get("id") or user.get("user_id") or ""),
+                "role": str(user.get("role") or ""),
+                "username": str(user.get("username") or ""),
+            }
+            role = self._actor["role"]
             write_allowed = path in {
                 "/api/account/profile",
                 "/api/account/password",
@@ -535,6 +544,35 @@ class Handler(SimpleHTTPRequestHandler):
             401,
         )
         return False
+
+    def actor(self) -> dict:
+        """当前登录用户。未开鉴权时返回空身份（等价放行）。"""
+        return getattr(self, "_actor", None) or {}
+
+    def project_gate(self, project_id: str, write: bool = False) -> bool:
+        """项目级权限闸。通过返回 True；被拒时已经写好响应，调用方直接 return。
+
+        语义由 project_org.require 决定：
+          404 = 这个人不该知道这个项目存在（不暴露存在性）
+          403 = 是成员但角色不够（只读要写）
+        """
+        if not config.REQUIRE_AUTH:
+            return True
+        actor = self.actor()
+        try:
+            project_org.require(
+                actor.get("user_id", ""),
+                project_id,
+                actor.get("role", ""),
+                write=write,
+            )
+            return True
+        except project_org.ProjectAccessError as exc:
+            self.send_json(
+                {"ok": False, "error": getattr(exc, "message", "无权限")},
+                int(getattr(exc, "status", 404) or 404),
+            )
+            return False
 
     def request_device(self) -> dict:
         return {
@@ -701,9 +739,29 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(build_config_check())
             return
         if parsed.path == "/api/projects":
-            self.send_json(
-                {"items": [projects.project_summary(item) for item in projects.load_projects()]}
+            # 只返回这个人能看见的项目。老项目（visibility=team）这里是全放行，
+            # 所以升级当天同事的列表不会变；新建的私密项目只对 owner + 成员出现。
+            actor = self.actor()
+            user_id = actor.get("user_id", "")
+            role = actor.get("role", "")
+            all_items = projects.load_projects()
+            visible = set(
+                project_org.visible_projects(
+                    user_id,
+                    role,
+                    [str(item.get("id") or "") for item in all_items],
+                )
             )
+            items = []
+            for item in all_items:
+                pid = str(item.get("id") or "")
+                if pid not in visible:
+                    continue
+                summary = projects.project_summary(item)
+                summary["my_role"] = project_org.role_in_project(user_id, pid, role)
+                summary["visibility"] = project_org.visibility_of(pid)
+                items.append(summary)
+            self.send_json({"items": items})
             return
         if parsed.path == "/api/projects/thread":
             query = parse_qs(parsed.query)
