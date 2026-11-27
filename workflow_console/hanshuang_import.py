@@ -341,6 +341,8 @@ def ensure_root_project(
             "root_path": str(root_path),
             "state": state,
         }
+    if getattr(config, "_SANDBOX_MODE", False):
+        return _sandbox_write_refused("寒霜建项目(apply)")
     processes = _running_processes()
     if processes:
         return {
@@ -1233,6 +1235,8 @@ def fix_imported_status(
     state = _load_run(run_id)
     if not state:
         return {"ok": False, "error": "流水线不存在"}
+    if apply and getattr(config, "_SANDBOX_MODE", False):
+        return _sandbox_write_refused("寒霜状态修正(apply)")
     db_path = Path(db_path or DB_PATH)
     if not db_path.is_file():
         return {"ok": False, "error": "寒霜数据库不存在"}
@@ -1551,6 +1555,8 @@ def _dedupe_assets_apply(
         return {"ok": False, "error": "流水线不存在"}
     region = region if region in ("cn", "databao", "wan3") else "cn"
     if apply:
+        if getattr(config, "_SANDBOX_MODE", False):
+            return _sandbox_write_refused("寒霜资产去重(apply)")
         processes = _running_processes()
         if processes:
             return {
