@@ -94,8 +94,42 @@ def main() -> int:
 
     bad = 0
     try:
+        # 0) 装完必须是干净的空工作台：不能带着开发机的剧目
+        # 2026-11-27 点点要求「他们下载后不用有剧目，就是没剧本的软件」。
+        # 主手段是 release_check 的 sync 把安装源 projects.json 置空，
+        # 但「sync 写了」不等于「打进包里的是空的」——payload 是单独同步的，
+        # 中途谁改回去、或者打了旧包，只有这一步查得出来。
+        print("[0] 装完是不是空工作台（不能带开发机的剧目）")
+        bank = target / "projects.json"
+        if not bank.is_file():
+            print("   [缺] 安装包里没有 projects.json")
+            bad += 1
+        else:
+            items = None
+            try:
+                items = json.loads(bank.read_text(encoding="utf-8"))
+            except Exception as exc:
+                print(f"   [坏] projects.json 解析失败：{exc}")
+                bad += 1
+            if items is not None:
+                if not isinstance(items, list):
+                    print(f"   [坏] projects.json 不是数组，是 {type(items).__name__}")
+                    bad += 1
+                elif items:
+                    names = [
+                        str(i.get("name") or i.get("id") or "?")
+                        for i in items[:5]
+                        if isinstance(i, dict)
+                    ]
+                    print(f"   [脏] 安装包带了 {len(items)} 部剧：{names}")
+                    print("        同事装上会直接看到这些剧目和开发机的本地路径。")
+                    print("        修法：py -3.12 tools/release_check.py sync（会把安装源置空）")
+                    bad += 1
+                else:
+                    print("   [OK ] 0 部剧，同事装上是干净的工作台")
+
         # 1) 工具脚本必须都在安装目录内
-        print("[1] 流水线工具脚本是否随安装包一起走")
+        print("\n[1] 流水线工具脚本是否随安装包一起走")
         probe = target / "_probe_tools.py"
         probe.write_text(
             "import sys, json\n"
