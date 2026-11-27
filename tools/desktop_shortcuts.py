@@ -42,13 +42,15 @@ SHORTCUTS = [
 def desktop_dir() -> Path:
     """桌面真实路径。
 
-    必须读 `Shell Folders`，不能读 `User Shell Folders`。
+    读 `Shell Folders`，不是 `User Shell Folders`。
 
-    2026-11-27 查出来的坑：这台机器上两个键不一致——
-        User Shell Folders\\Desktop = D:\\我的文件\\用户桌面\\Desktop   （OneDrive 占位目录，实际不可达）
-        Shell Folders\\Desktop      = C:\\Users\\j\\Desktop            （真正生效的桌面）
-    资源管理器用的是后者。以前读前者，于是 check 判断的位置和用户看到的桌面
-    是两个地方，图标"丢了"的告警也对不上真实情况。
+    这台机器上两个键写法不同，但指向同一个真实目录：
+        User Shell Folders\\Desktop = D:\\我的文件\\用户数据\\Desktop
+        Shell Folders\\Desktop      = C:\\Users\\j\\Desktop（指向上面那目录的符号链接）
+
+    两个都可达，读哪个都能写对。之所以选 `Shell Folders`：资源管理器用的是它，
+    报出来的路径和用户在地址栏看到的一致，出问题时好对照。两个都不是 OneDrive
+    占位——这台机器没启用桌面同步。
     """
     try:
         import winreg
