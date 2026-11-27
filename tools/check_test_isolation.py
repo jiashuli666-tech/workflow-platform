@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -143,6 +144,41 @@ def external_snapshot() -> dict[str, tuple[int, int]]:
     return out
 
 
+def external_writer_active(rounds: int = 4, interval: float = 0.8) -> bool:
+    """观察几秒：这些文件自己在变，就说明有别的东西在写（不是测试）。
+
+    为什么用「观察」而不是「进程名白名单」：2026-11-27 13:40 发版踩过——
+    `config.HANSHUANG_DB` 指向的库，实际是**字字动画**在写（projects /
+    script_storyboards / project_seedance_assets 这些表都是它的），进程名是
+    go.py / python.exe / electron，`寒霜AI.exe` 白名单认不出来。结果字字动画
+    每生成一张图，2b 就判「测试写坏了生产库」，发版被自己人挡死。
+
+    这个库同时被两个 App 用，谁在写没法靠名字判断，只能看「现在还在不在变」。
+    """
+    paths = external_db_paths()
+    if not paths:
+        return False
+
+    def stat_map() -> dict[str, tuple[int, int]]:
+        out: dict[str, tuple[int, int]] = {}
+        for p in paths:
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            out[str(p)] = (st.st_mtime_ns, st.st_size)
+        return out
+
+    prev = stat_map()
+    for _ in range(rounds):
+        time.sleep(interval)
+        cur = stat_map()
+        if cur != prev:
+            return True
+        prev = cur
+    return False
+
+
 def enable_utf8_console() -> None:
     try:
         if sys.platform == "win32":
@@ -233,7 +269,7 @@ def main() -> int:
             print(
                 "   寒霜当时在运行，无法归因到测试；请人工核对这几条是否只是寒霜自己的写入。"
             )
-        elif ext_writers or ext_after_writers:
+        elif ext_writers or ext_after_writers or external_writer_active():
             print(
                 "   有外部进程在写寒霜库（上面列的那些），无法归因到测试——不判失败。\n"
                 "   要严格核对，先等那些进程跑完，再单独跑一次隔离检查。"
