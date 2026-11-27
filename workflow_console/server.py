@@ -36,6 +36,7 @@ import build_info
 import capabilities
 import client_package
 import config
+import direct_invites
 import documents
 import device_scan
 import device_registry
@@ -779,6 +780,31 @@ class Handler(SimpleHTTPRequestHandler):
         self._payload = payload
         return payload
 
+    def discard_request_body(self) -> None:
+        """回包之后把没读的请求体排空，别留给下一个请求。
+
+        401 / 403 / 闸拒绝这些提前返回的路径不读 body，而连接是 keep-alive
+        复用的：残留的 `{"token":""}` 会粘在下一个请求前面（GET 变成
+        `{"token":""}GET /api/...`），对方拿到 400 或 501。
+        浏览器没暴露是因为它每档请求自带的连接复用规则恰好错开，
+        凡是同一连接连发的脚本探针都会撞上（Gemini 用截图工具实测复现）。
+
+        已经有 _payload 说明 body 读过了，不用再读。分块传输没有 Content-Length，
+        这里判断不了剩余长度——那种请求本来也不该复用连接，交给上层断连。
+        """
+        if getattr(self, "_payload", None) is not None:
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            return
+        try:
+            self.rfile.read(length)
+        except (OSError, ValueError):
+            pass
+
     def do_GET(self) -> None:
         parsed = normalize_api_path(urlparse(self.path))
         if not self.require_cloud_auth(parsed):
@@ -934,7 +960,7 @@ class Handler(SimpleHTTPRequestHandler):
                     "owner": owner_id,
                     "visibility": project_org.visibility_of(pid),
                     "members": members,
-                    "pending_invites": accounts.project_pending_invites(pid)
+                    "pending_invites": direct_invites.project_pending_invites(pid)
                     if can_manage
                     else [],
                 }
@@ -1335,12 +1361,15 @@ class Handler(SimpleHTTPRequestHandler):
         parsed = normalize_api_path(urlparse(self.path))
         pipeline.set_actor(self.request_actor(parsed))
         if not self.require_cloud_auth(parsed):
+            self.discard_request_body()
             return
         # 项目级闸：query 里的 id 和 JSON body 里的 id 各查一次。
         # 66 个 POST 接口从 body 取 run_id，只挂在 do_GET 上等于没挂。
         if not self.gate_run_by_query(parsed):
+            self.discard_request_body()
             return
         if not self.gate_run_by_body(parsed):
+            self.discard_request_body()
             return
         if parsed.path == "/api/account/bootstrap":
             try:
