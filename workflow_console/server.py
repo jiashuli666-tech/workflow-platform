@@ -873,16 +873,29 @@ class Handler(SimpleHTTPRequestHandler):
                 for item in (team.get("members") or [])
             }
             owner_id = project_org.project_owner(pid)
+            # owner 不在 project_members() 里（它对外是"被邀请的人"）。
+            # 但成员条上不能少了主人自己——否则刚建的项目一个人都不显示，
+            # 看起来像功能没生效。这里只在本接口拼，不改数据层语义。
+            rows = []
+            if owner_id:
+                rows.append({"user_id": owner_id, "role": "owner"})
+            rows.extend(
+                {"user_id": str(item.get("user_id") or ""), "role": item.get("role") or ""}
+                for item in project_org.project_members(pid)
+                if str(item.get("user_id") or "") != owner_id
+            )
             members = []
-            for item in project_org.project_members(pid):
-                uid = str(item.get("user_id") or "")
+            for row in rows:
+                uid = row["user_id"]
+                if not uid:
+                    continue
                 live = presence.get(uid) or {}
                 members.append(
                     {
                         "user_id": uid,
-                        "role": item.get("role") or "",
+                        "role": row["role"],
                         "display_name": live.get("display_name")
-                        or item.get("display_name")
+                        or live.get("username")
                         or uid,
                         "avatar_color": live.get("avatar_color") or "",
                         "online": bool(live.get("online")),
