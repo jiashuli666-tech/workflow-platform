@@ -79,6 +79,14 @@ class _BMI(ctypes.Structure):
 
 def window_color_stats(hwnd: int) -> tuple[float, int, int] | None:
     """返回 (主色占比, 宽, 高)。抓不到返回 None。"""
+    # 窗口最小化时 GetWindowRect 只剩任务栏那点尺寸（160x28 之类），
+    # PrintWindow 也抓不到内容——2026-11-27 发版踩过：老板开着工作台，
+    # 新起的实例被系统一起收进任务栏，验证就报「窗口存在但抓不到内容」。
+    # 所以先还原再量，量完不用管（反正测完会关掉）。
+    SW_RESTORE = 9
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, SW_RESTORE)
+        time.sleep(0.6)
     rect = wt.RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(rect))
     w, h = rect.right - rect.left, rect.bottom - rect.top
