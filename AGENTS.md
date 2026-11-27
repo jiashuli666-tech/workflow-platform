@@ -148,6 +148,32 @@ git -c http.proxy=http://127.0.0.1:18443 push
   想彻底关掉本机自动登录（多人共用一台机器时），启动前设 `WORKFLOW_TRUST_LOOPBACK=0`。
   回归测试：`py -3.12 -m unittest tests.test_proxy_loopback -v`（含端到端子进程场景）。
 
+### 测试沙盒：第一行就要隔离，不许后补
+
+`2026-11-27` 一天内生产数据被覆盖三次（账号、项目卡、又一次账号）。最后一次的实锤是：
+`test_project_invite.py` 写到一半（逻辑完成了、隔离还没补）被单独运行，夹具数据落进了生产
+`accounts.json` + `sessions.json`。**静态守卫只在 `unittest discover` 时生效，单跑一个测试文件
+不跑守卫**——这就是漏点。
+
+硬规矩：
+
+1. **测试文件从第一行起就必须带完整沙盒**，不许「先写逻辑后补隔离」。
+   涉及写存储的测试，`setUpModule` 里必须把相关模块的**模块级变量**全部重定向到
+   `tempfile.mkdtemp()`（`accounts.ACCOUNTS_FILE`、`projects.PROJECTS_FILE`、
+   `project_org.PROJECT_MEMBERS_FILE`、`accounts.SESSIONS_FILE`），
+   只改 `config.*` **无效**（导入时已绑定）。
+2. **重定向后当场断言**：每个路径都必须落在临时目录下，否则 `setUpModule` 直接抛异常。
+   这样即使单跑一个文件、不经过守卫，也写不到生产。
+3. **单跑测试文件前后各跑一次** `py -3.12 tools/check_test_isolation.py`。
+   全量跑会经过发版流程第 2b 步，单跑不会。
+
+### 写入熔断（防静默覆盖）
+
+`accounts._save_store` / `projects.save_projects` / `project_org` 的存储写入前，
+对比新旧记录数：**从 2 条以上掉到 1 条、且确实变少了 → 拒绝写入**，把调用栈写进
+`logs/` 独立文件。今天三次事故（3→1）都会被执行到这一条，正常删成员（3→2→1）不受影响。
+需要强行写时用环境变量绕过。
+
 ## 迁移后的旧路径
 
 旧组件目录 `Codex工作区\工作区\40_工具与技能\workflow_console`、`workbench_desktop`、`device_client` 等已迁走。新代码和配置不要再引用旧组件路径；业务数据路径 `manju_workspace` 仍可保留为外部数据根。
