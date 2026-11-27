@@ -917,6 +917,14 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             owner_id = project_org.project_owner(pid)
             members = self.project_member_rows(pid, self.presence_map(parsed))
+            # 头像墙要区分「已邀请待回复」，靠这份 pending。只给能管理这部剧的人看：
+            # 成员名单已经公开给全部可读用户，但「谁正在被邀请」不是该公开的信息。
+            actor = self.actor()
+            can_manage = (
+                not config.REQUIRE_AUTH
+                or actor.get("role") in {"owner", "admin"}
+                or actor.get("user_id") == owner_id
+            )
             self.send_json(
                 {
                     "ok": True,
@@ -924,6 +932,9 @@ class Handler(SimpleHTTPRequestHandler):
                     "owner": owner_id,
                     "visibility": project_org.visibility_of(pid),
                     "members": members,
+                    "pending_invites": accounts.project_pending_invites(pid)
+                    if can_manage
+                    else [],
                 }
             )
             return

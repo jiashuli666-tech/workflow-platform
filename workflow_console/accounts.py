@@ -1580,6 +1580,36 @@ def pending_direct_invites(user_id: str) -> list[dict]:
         return _pending_from_store(store, user_id)
 
 
+def project_pending_invites(project_id: str) -> list[dict]:
+    """某部剧里还没回复的点名邀请，供头像墙区分「已邀请待回复」。
+
+    只读：过期项在这里跳过但不写盘。过期状态由 pending_direct_invites
+    在登录时统一回写——读接口顺带改存储，正是今天几次事故的形状。
+    """
+    pid = str(project_id or "")
+    if not pid:
+        return []
+    now = time.time()
+    with _LOCK:
+        store = _load_store()
+    out = []
+    for item in store.get("direct_invites") or []:
+        if str(item.get("project_id") or "") != pid:
+            continue
+        if str(item.get("status") or "pending") != "pending":
+            continue
+        if float(item.get("expires_ts") or 0) <= now:
+            continue
+        out.append(
+            {
+                "user_id": item.get("target_user_id", ""),
+                "invite_id": item.get("invite_id", ""),
+                "role": item.get("role", "editor"),
+            }
+        )
+    return out
+
+
 def create_direct_invite(
     token: str,
     project_id: str,
