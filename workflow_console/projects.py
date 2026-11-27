@@ -26,6 +26,98 @@ def get_project(project_id: str) -> dict | None:
     return next((item for item in load_projects() if item.get("id") == project_id), None)
 
 
+def save_projects(items: list[dict]) -> None:
+    """原子写项目清单，写前备份一份 .bak。
+
+    projects.json 此前是只读清单（5 个项目硬编码），协同改造后成为可写数据：
+    建项目、迁移反建项目都走这里。备份让误写可回退，和 accounts 同一套纪律。
+    """
+    PROJECTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    if PROJECTS_FILE.exists():
+        backup = PROJECTS_FILE.with_suffix(".json.bak")
+        backup.write_bytes(PROJECTS_FILE.read_bytes())
+    payload = json.dumps(items, ensure_ascii=False, indent=2)
+    descriptor, temp_name = tempfile.mkstemp(
+        dir=str(PROJECTS_FILE.parent), prefix=".projects_", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, PROJECTS_FILE)
+    finally:
+        if os.path.exists(temp_name):
+            os.remove(temp_name)
+
+
+def _new_project_id(name: str) -> str:
+    """自动生成项目 id。
+
+    现有 5 个 id 是手工短名（beibi/qiling_s1…），自动创建起不出这种名字，
+    统一用时间戳格式保证唯一；id 只是关联键，显示靠 name。
+    """
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    candidate = f"proj_{stamp}"
+    existing = {str(item.get("id") or "") for item in load_projects()}
+    counter = 1
+    while candidate in existing:
+        counter += 1
+        candidate = f"proj_{stamp}_{counter}"
+    return candidate
+
+
+def create_project(
+    name: str,
+    style: str,
+    *,
+    episodes: int = 0,
+    summary: str = "",
+    owner_id: str = "",
+    visibility: str = "private",
+    paths: dict | None = None,
+    blockers: list | None = None,
+    status: str = "进行中",
+    stage: str = "",
+) -> dict:
+    """新建一个项目并写入清单。
+
+    协同改造的底座函数：此前「添加项目」实际是 create_run（拖剧本建流水线），
+    projects.json 里根本没有「创建」这件事。迁移脚本反建真实剧的项目卡、
+    以及未来界面上的「新建项目」，都调这里。
+
+    - 同名项目直接拒绝（返回 ok=False），防止迁移脚本重跑时重复建卡
+    - owner_id 只作记录，权限判定归 project_org（由调用方注册）
+    - visibility 语义见《项目协同架构》三/裁决节：新建默认 private，
+      迁移反建的老项目传 "team" 保持同事可见
+    """
+    name = str(name or "").strip()
+    if not name:
+        return {"ok": False, "error": "项目名不能为空"}
+    items = load_projects()
+    if any(str(item.get("name") or "") == name for item in items):
+        return {"ok": False, "error": f"同名项目已存在：{name}"}
+    project = {
+        "id": _new_project_id(name),
+        "name": name,
+        "short": name[:8],
+        "style": style or "3D漫 16:9",
+        "episodes": int(episodes or 0),
+        "status": status,
+        "stage": stage,
+        "summary": summary,
+        "blockers": list(blockers or []),
+        "owner_id": str(owner_id or ""),
+        "visibility": visibility if visibility in {"team", "private"} else "private",
+        "paths": dict(paths or {}),
+        "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "created_by": str(owner_id or ""),
+    }
+    items.append(project)
+    save_projects(items)
+    return {"ok": True, "project": project}
+
+
 def _count_files(path: Path) -> int:
     if not path.exists():
         return 0
