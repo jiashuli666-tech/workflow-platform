@@ -7975,6 +7975,29 @@ async function loadRuns(preferredId = null) {
         run.members = Array.isArray(project.members) ? project.members : [];
       }
     }
+    // /api/projects 目前只带 my_role/visibility，不带成员明细；
+    // 成员条的头像与在线绿点走 /api/project/members（server 层补了 presence）。
+    // 项目数量是个位数，并发拉一次；失败就退化成没有头像，不影响主流程。
+    const pids = [
+      ...new Set(runs.map((run) => String(run.project_id || "")).filter(Boolean)),
+    ].slice(0, 12);
+    if (pids.length) {
+      const membersByPid = {};
+      await Promise.all(
+        pids.map(async (pid) => {
+          try {
+            const data = await apiJson(
+              `/api/project/members?pid=${encodeURIComponent(pid)}`
+            );
+            if (data.ok) membersByPid[pid] = data.members || [];
+          } catch {}
+        })
+      );
+      for (const run of runs) {
+        const pid = String(run.project_id || "");
+        if (pid && membersByPid[pid]) run.members = membersByPid[pid];
+      }
+    }
     state.runs = runs;
     const remembered = localStorage.getItem("pipeline-run");
     const target =
