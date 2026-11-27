@@ -1,16 +1,115 @@
+/* ===== Design tokens =====
+   UI 改版 A 步：纯新增。旧变量名全部保留，值改为指向这里的 token（见各 :root 块），
+   8000+ 行规则体一个字节都没有改动，改版前后视觉必须完全一致。
+   来源：Open Props (argyleink/open-props, MIT) 的尺度/动效命名体系，
+         Radix Colors (radix-ui/colors, MIT) 的语义色分层思路。 */
+
 :root {
-  --bg: #f4f4f2;
-  --surface: #ffffff;
-  --line: #e4e4e1;
-  --text: #171716;
-  --muted: #8b8b86;
-  --soft: #b6b6b0;
-  --accent: #171716;
-  --ok: #3f7d5a;
-  --warn: #a8782e;
-  --bad: #a25252;
-  --sidebar-width: 292px;
-  --viewer-width: 360px;
+  /* 尺度 —— B/C 步用于间距/圆角/字号 */
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 6px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 24px;
+  --space-2xl: 32px;
+  --space-3xl: 48px;
+
+  --font-size-xs: 11.5px;
+  --font-size-sm: 12.5px;
+  --font-size-md: 14px;
+  --font-size-lg: 16px;
+  --font-size-xl: 20px;
+
+  --line-height-tight: 1.25;
+  --line-height-base: 1.55;
+
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+  --radius-full: 999px;
+
+  --shadow-xs: 0 1px 2px rgba(31, 39, 66, 0.06);
+  --shadow-sm: 0 2px 8px rgba(31, 39, 66, 0.08);
+  --shadow-md: 0 8px 24px rgba(31, 39, 66, 0.1);
+  --shadow-lg: 0 24px 70px rgba(31, 39, 66, 0.14);
+
+  --ease-standard: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-emphasized: cubic-bezier(0.32, 0.72, 0, 1);
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+
+  /* 语义色 —— 背景 -> 表面 -> 边框 -> 文字 -> 强调 -> 状态 */
+  --color-app-bg: #edf0f7;
+  --color-surface: #ffffff;
+  --color-border: rgba(60, 60, 67, 0.12);
+  --color-text: #121216;
+  --color-text-muted: #6e6e76;
+  --color-text-soft: #a2a2aa;
+  --color-accent: #0a84ff;
+  --color-accent-strong: #0068e0;
+  --color-success: #3f7d5a;
+  --color-warning: #a8782e;
+  --color-danger: #a25252;
+
+  /* 玻璃层 —— 现有新皮的视觉主体 */
+  --color-glass-border: rgba(255, 255, 255, 0.72);
+  --color-glass-border-soft: rgba(255, 255, 255, 0.52);
+  --color-glass-panel: rgba(255, 255, 255, 0.58);
+  --color-glass-panel-strong: rgba(255, 255, 255, 0.76);
+  --color-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --shadow-glass: 0 24px 70px rgba(31, 39, 66, 0.14), 0 2px 8px rgba(31, 39, 66, 0.05);
+  --backdrop-glass: blur(34px) saturate(185%);
+
+  /* 布局尺寸 */
+  --size-sidebar: 292px;
+  --size-viewer: 360px;
+  --size-stage-row: 46px;
+  --radius-stage-card: 15px;
+}
+
+:root[data-theme="dark"] {
+  --color-app-bg: #09090b;
+  --color-surface: #151518;
+  --color-border: rgba(255, 255, 255, 0.1);
+  --color-text: #f5f5f7;
+  --color-text-muted: #a1a1aa;
+  --color-text-soft: #6f6f79;
+  --color-accent: #0a84ff;
+  --color-success: #67bf8c;
+  --color-warning: #d5a750;
+  --color-danger: #d27d7d;
+
+  --color-glass-border: rgba(255, 255, 255, 0.11);
+  --color-glass-border-soft: rgba(255, 255, 255, 0.07);
+  --color-glass-panel: rgba(28, 28, 32, 0.64);
+  --color-glass-panel-strong: rgba(32, 32, 36, 0.78);
+  --color-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --shadow-glass: 0 24px 70px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.32);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.42);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.46);
+  --shadow-lg: 0 24px 70px rgba(0, 0, 0, 0.52);
+}
+
+/* ===== 以下为原有样式（未改动） ===== */
+:root {
+  --bg: var(--color-app-bg);
+  --surface: var(--color-surface);
+  --line: var(--color-border);
+  --text: var(--color-text);
+  --muted: var(--color-text-muted);
+  --soft: var(--color-text-soft);
+  --accent: var(--color-accent);
+  --ok: var(--color-success);
+  --warn: var(--color-warning);
+  --bad: var(--color-danger);
+  --sidebar-width: var(--size-sidebar);
+  --viewer-width: var(--size-viewer);
 }
 
 * { box-sizing: border-box; }
@@ -5339,16 +5438,16 @@ body {
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0c0c0e;
-  --surface: #161618;
-  --line: #2b2b30;
-  --text: #f1f0ec;
-  --muted: #9b9b95;
-  --soft: #6d6d68;
-  --accent: #f1f0ec;
-  --ok: #67bf8c;
-  --warn: #d5a750;
-  --bad: #d27d7d;
+  --bg: var(--color-app-bg);
+  --surface: var(--color-surface);
+  --line: var(--color-border);
+  --text: var(--color-text);
+  --muted: var(--color-text-muted);
+  --soft: var(--color-text-soft);
+  --accent: var(--color-accent);
+  --ok: var(--color-success);
+  --warn: var(--color-warning);
+  --bad: var(--color-danger);
 }
 :root[data-theme="dark"] html,
 :root[data-theme="dark"] body,
@@ -6127,22 +6226,22 @@ body {
    iOS 26 Liquid Glass visual layer
    ============================================================ */
 :root {
-  --ios-blue: #0a84ff;
-  --ios-blue-deep: #0068e0;
-  --glass-blur: blur(34px) saturate(185%);
-  --glass-border: rgba(255, 255, 255, 0.72);
-  --glass-border-soft: rgba(255, 255, 255, 0.52);
-  --glass-panel: rgba(255, 255, 255, 0.58);
-  --glass-panel-strong: rgba(255, 255, 255, 0.76);
-  --glass-shadow: 0 24px 70px rgba(31, 39, 66, 0.14), 0 2px 8px rgba(31, 39, 66, 0.05);
-  --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.88);
-  --bg: #edf0f7;
-  --surface: #ffffff;
-  --line: rgba(60, 60, 67, 0.12);
-  --text: #121216;
-  --muted: #6e6e76;
-  --soft: #a2a2aa;
-  --accent: #0a84ff;
+  --ios-blue: var(--color-accent);
+  --ios-blue-deep: var(--color-accent-strong);
+  --glass-blur: var(--backdrop-glass);
+  --glass-border: var(--color-glass-border);
+  --glass-border-soft: var(--color-glass-border-soft);
+  --glass-panel: var(--color-glass-panel);
+  --glass-panel-strong: var(--color-glass-panel-strong);
+  --glass-shadow: var(--shadow-glass);
+  --glass-inset: var(--color-glass-highlight);
+  --bg: var(--color-app-bg);
+  --surface: var(--color-surface);
+  --line: var(--color-border);
+  --text: var(--color-text);
+  --muted: var(--color-text-muted);
+  --soft: var(--color-text-soft);
+  --accent: var(--color-accent);
 }
 
 html,
@@ -7106,19 +7205,19 @@ body {
 }
 
 :root[data-theme="dark"] {
-  --glass-border: rgba(255, 255, 255, 0.11);
-  --glass-border-soft: rgba(255, 255, 255, 0.07);
-  --glass-panel: rgba(28, 28, 32, 0.64);
-  --glass-panel-strong: rgba(32, 32, 36, 0.78);
-  --glass-shadow: 0 24px 70px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.32);
-  --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  --bg: #09090b;
-  --surface: #151518;
-  --line: rgba(255, 255, 255, 0.1);
-  --text: #f5f5f7;
-  --muted: #a1a1aa;
-  --soft: #6f6f79;
-  --accent: #0a84ff;
+  --glass-border: var(--color-glass-border);
+  --glass-border-soft: var(--color-glass-border-soft);
+  --glass-panel: var(--color-glass-panel);
+  --glass-panel-strong: var(--color-glass-panel-strong);
+  --glass-shadow: var(--shadow-glass);
+  --glass-inset: var(--color-glass-highlight);
+  --bg: var(--color-app-bg);
+  --surface: var(--color-surface);
+  --line: var(--color-border);
+  --text: var(--color-text);
+  --muted: var(--color-text-muted);
+  --soft: var(--color-text-soft);
+  --accent: var(--color-accent);
 }
 
 :root[data-theme="dark"] body {
@@ -7961,8 +8060,8 @@ body {
    轻量状态圆点、卡片式分组和克制的强调色。
    ============================================================ */
 :root {
-  --stage-row-height: 46px;
-  --stage-card-radius: 15px;
+  --stage-row-height: var(--size-stage-row);
+  --stage-card-radius: var(--radius-stage-card);
 }
 
 .step-list {
