@@ -260,28 +260,55 @@ def build_config_summary() -> dict:
 def build_config_check() -> dict:
     checks = []
 
-    def add(name: str, ok: bool, detail: str = "") -> None:
-        checks.append({"name": name, "ok": bool(ok), "detail": detail})
+    def add(name: str, ok: bool, detail: str = "", optional: bool = False) -> None:
+        checks.append(
+            {
+                "name": name,
+                "ok": bool(ok),
+                "detail": detail,
+                # optional=True = 没配也不影响主流程，界面应显示灰色的「未配置」
+                # 而不是红色异常。同事新装的机器上本来就没有 magpie、寒霜库、
+                # 剪映草稿这些东西，全标红只会吓人。
+                "optional": bool(optional),
+            }
+        )
 
-    add("magpie 3425", port_open(3425), "本机模型网关")
-    add("zen-relay 4480", port_open(4480), "可选免费模型中继")
+    # ── 必需：缺了主流程直接跑不动 ──
     add("models.json", config.MODELS_FILE.exists(), str(config.MODELS_FILE))
     models = agent.load_models()
     add("可用模型", len(models) > 0, f"{len(models)} 个")
     add("safe_write", config.SAFE_WRITE.exists(), str(config.SAFE_WRITE))
-    add("寒霜库", config.HANSHUANG_DB.exists(), str(config.HANSHUANG_DB))
+
+    # ── 可选：只影响特定环节，新机器上没配是正常状态 ──
+    add("magpie 3425", port_open(3425), "本机模型网关，跑 AI 工序才需要", optional=True)
+    add("zen-relay 4480", port_open(4480), "可选免费模型中继", optional=True)
+    add("寒霜库", config.HANSHUANG_DB.exists(), str(config.HANSHUANG_DB), optional=True)
     db_wal = config.HANSHUANG_DB.with_name(config.HANSHUANG_DB.name + "-wal")
     db_shm = config.HANSHUANG_DB.with_name(config.HANSHUANG_DB.name + "-shm")
-    add("寒霜在线库标记", db_wal.exists() or db_shm.exists(), "发现 WAL/SHM 即视为在线")
-    add("剪映草稿", config.JIANYING_DRAFTS.exists(), str(config.JIANYING_DRAFTS))
+    add(
+        "寒霜在线库标记",
+        db_wal.exists() or db_shm.exists(),
+        "发现 WAL/SHM 即视为在线",
+        optional=True,
+    )
+    add("剪映草稿", config.JIANYING_DRAFTS.exists(), str(config.JIANYING_DRAFTS), optional=True)
 
     for key, value in config.CONFIG["paths"].items():
         if key.startswith("_") or not isinstance(value, str):
             continue
-        add(f"路径 · {key}", Path(value).exists(), str(value))
+        # 业务数据路径：新机器上第一次打开时都还是空的，属于正常未配置
+        add(f"路径 · {key}", Path(value).exists(), str(value), optional=True)
+
+    required = [item for item in checks if not item["optional"]]
+    optional = [item for item in checks if item["optional"]]
 
     return {
-        "ok": all(item["ok"] for item in checks),
+        # 总状态只看必需项：可选依赖缺失不该让整个工作台报「异常」
+        "ok": all(item["ok"] for item in required),
+        "required_total": len(required),
+        "required_failed": sum(1 for item in required if not item["ok"]),
+        "optional_total": len(optional),
+        "optional_failed": sum(1 for item in optional if not item["ok"]),
         "now": now_iso(),
         "checks": checks,
     }
