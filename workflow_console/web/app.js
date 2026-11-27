@@ -1063,6 +1063,7 @@ async function openProjectInvite() {
     $("project-invite-visibility").textContent =
       data.visibility === "private" ? "仅成员可见" : "团队可见";
     renderProjectInviteMembers(data);
+    renderInviteAvatarWall(meta.projectId, data);
   } catch (error) {
     $("project-invite-status").textContent = error.message;
   }
@@ -1211,6 +1212,179 @@ function teamInviteRow(invite) {
   </div>`;
 }
 
+// ---------------- 点名邀请（点头像邀请 + 收到邀请的提醒） ----------------
+// 存储/接口在 accounts.py：direct_invites 落盘，所以对方不在线也不会丢，
+// 下次登录 /api/team/summary 会把 pending_invites 带回来补弹。
+
+function inviteQueue() {
+  if (!Array.isArray(state.pendingInvites)) state.pendingInvites = [];
+  return state.pendingInvites;
+}
+
+function offerPendingInvites(items) {
+  if (!Array.isArray(items) || !items.length) return;
+  const queue = inviteQueue();
+  const known = new Set(queue.map((item) => item.invite_id));
+  if (state.activeInvite?.invite_id) known.add(state.activeInvite.invite_id);
+  for (const item of items) {
+    if (!item?.invite_id || known.has(item.invite_id)) continue;
+    queue.push(item);
+    known.add(item.invite_id);
+  }
+  showNextPendingInvite();
+}
+
+function showNextPendingInvite() {
+  const modal = $("invite-arrive-modal");
+  if (!modal || !modal.classList.contains("hidden")) return;
+  const invite = inviteQueue().shift();
+  if (!invite) return;
+  state.activeInvite = invite;
+  const title = $("invite-arrive-title");
+  const sub = $("invite-arrive-sub");
+  const text = $("invite-arrive-text");
+  const avatar = $("invite-arrive-avatar");
+  const projectName = invite.project_title || "这个项目";
+  if (title) title.textContent = `${invite.from_name || "团队成员"} 邀请你加入《${projectName}》`;
+  if (sub) {
+    sub.textContent = [`角色：${invite.role_label || invite.role || "成员"}`, invite.expires_at ? `有效期至 ${invite.expires_at}` : ""]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  if (text) {
+    text.textContent = `点「进入这部剧」，它就会出现在你的项目列表里；不想加入点「先不加入」即可，不会通知对方的其他人。`;
+  }
+  if (avatar) {
+    avatar.textContent = invite.from_initials || (invite.from_name || "?").slice(0, 1);
+    avatar.style.background = invite.from_avatar_color || "#72867a";
+  }
+  const status = $("invite-arrive-status");
+  if (status) status.textContent = "";
+  for (const id of ["invite-arrive-accept", "invite-arrive-decline"]) {
+    const button = $(id);
+    if (button) button.disabled = false;
+  }
+  modal.classList.remove("hidden");
+}
+
+async function answerPendingInvite(accept) {
+  const invite = state.activeInvite;
+  const status = $("invite-arrive-status");
+  if (!invite?.invite_id) return;
+  const acceptBtn = $("invite-arrive-accept");
+  const declineBtn = $("invite-arrive-decline");
+  if (acceptBtn) acceptBtn.disabled = true;
+  if (declineBtn) declineBtn.disabled = true;
+  if (status) status.textContent = accept ? "正在加入…" : "正在处理…";
+  try {
+    const data = await apiJson("/api/project/invite/answer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ invite_id: invite.invite_id, accept: Boolean(accept) }),
+    });
+    if (!data.ok) throw new Error(data.error || "处理失败");
+    state.activeInvite = null;
+    $("invite-arrive-modal")?.classList.add("hidden");
+    if (accept) {
+      toast(`已加入《${invite.project_title || "项目"}》`);
+      void loadRuns();
+    } else {
+      toast("已忽略这条邀请");
+    }
+  } catch (error) {
+    if (status) status.textContent = error.message;
+    if (acceptBtn) acceptBtn.disabled = false;
+    if (declineBtn) declineBtn.disabled = false;
+    return;
+  }
+  showNextPendingInvite();
+}
+
+function inviteWallState(user, projectData) {
+  const me = state.team?.me || {};
+  const myId = me.user_id || me.id || "";
+  const members = Array.isArray(projectData?.members) ? projectData.members : [];
+  const pending = Array.isArray(projectData?.pending_invites)
+    ? projectData.pending_invites
+    : [];
+  if (user.user_id === myId) return "self";
+  if (members.some((item) => item.user_id === user.user_id)) return "member";
+  if (
+    pending.some(
+      (item) => item.user_id === user.user_id || item.target_user_id === user.user_id
+    )
+  ) {
+    return "pending";
+  }
+  return "open";
+}
+
+function renderInviteAvatarWall(projectId, projectData) {
+  const wall = $("project-invite-avatar-wall");
+  if (!wall) return;
+  const hint = $("project-invite-visibility-hint");
+  if (hint) {
+    hint.classList.remove("hidden");
+    hint.textContent =
+      projectData?.visibility === "private"
+        ? "这部剧现在是私密的：邀请后对方才能看到它。"
+        : "这部剧全团队可见：点头像会把他登记为正式成员，以后改成私密时仍保留。";
+  }
+  const teamMembers = Array.isArray(state.team?.members) ? state.team.members : [];
+  const people = teamMembers.filter((user) => inviteWallState(user, projectData) !== "self");
+  if (!people.length) {
+    wall.innerHTML = `<span class="invite-avatar-empty">团队里还没有其他成员，先在上方生成邀请码让人注册。</span>`;
+    return;
+  }
+  const labels = { member: "已加入", pending: "待回复" };
+  wall.innerHTML = people
+    .map((user) => {
+      const status = inviteWallState(user, projectData);
+      const disabled = status === "member" || status === "pending";
+      return `<button type="button" class="invite-avatar is-${status}" data-invite-user="${escapeHtml(
+        user.user_id
+      )}"${disabled ? " disabled" : ""} title="${
+        status === "open" ? `邀请 ${escapeHtml(user.display_name)}` : labels[status] || ""
+      }">
+        ${user.online ? '<span class="invite-avatar-online"></span>' : ""}
+        <span class="invite-avatar-dot" style="background:${escapeHtml(
+          user.avatar_color || "#72867a"
+        )}">${escapeHtml(user.initials || (user.display_name || "?").slice(0, 1))}</span>
+        <span class="invite-avatar-name">${escapeHtml(user.display_name || "")}</span>
+        <span class="invite-avatar-state">${labels[status] || "点头邀请"}</span>
+      </button>`;
+    })
+    .join("");
+  wall.onclick = (event) => {
+    const button = event.target.closest?.("[data-invite-user]");
+    if (!button || button.disabled) return;
+    void sendDirectInvite(projectId, button.dataset.inviteUser, button);
+  };
+}
+
+async function sendDirectInvite(projectId, userId, button) {
+  const status = $("project-invite-wall-status");
+  const role = $("project-invite-role")?.value || "editor";
+  if (button) button.classList.add("is-busy");
+  if (status) status.textContent = "正在发送邀请…";
+  try {
+    const data = await apiJson("/api/project/members/invite", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project_id: projectId, user_id: userId, role }),
+    });
+    if (!data.ok) throw new Error(data.error || "邀请失败");
+    if (status) {
+      status.textContent = data.duplicate ? "已经邀请过了，等他回复" : "邀请已发出，等他确认";
+    }
+    toast(data.duplicate ? "已经邀请过这个人了" : "邀请已发出");
+    void openProjectInvite();
+  } catch (error) {
+    if (status) status.textContent = error.message;
+    if (button) button.classList.remove("is-busy");
+  }
+}
+
 function renderTeam(data) {
   const summary = $("team-summary");
   const list = $("team-members");
@@ -1228,6 +1402,8 @@ function renderTeam(data) {
       ? items.map(teamInviteRow).join("")
       : "";
   }
+  state.team = data;
+  offerPendingInvites(data.pending_invites);
 }
 
 async function loadTeam() {
@@ -10889,6 +11065,12 @@ $("project-invite-open").addEventListener("click", () => {
 });
 $("project-invite-create").addEventListener("click", () => {
   void createProjectInviteCode();
+});
+$("invite-arrive-accept")?.addEventListener("click", () => {
+  void answerPendingInvite(true);
+});
+$("invite-arrive-decline")?.addEventListener("click", () => {
+  void answerPendingInvite(false);
 });
 $("device-list").addEventListener("click", (event) => {
   const target = event.target.closest("[data-device-open]");

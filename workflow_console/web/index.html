@@ -16,6 +16,7 @@
     } catch {}
   </script>
   <link rel="stylesheet" href="style.css?v=20261127h">
+  <link rel="stylesheet" href="invite-widget.css?v=20261127a">
 </head>
 <body>
   <div class="app">
@@ -222,6 +223,14 @@
       </div>
       <div class="account-section">
         <div class="account-section-title-row">
+          <div class="account-section-title">点头像直接邀请</div>
+        </div>
+        <div id="project-invite-visibility-hint" class="invite-hint hidden"></div>
+        <div id="project-invite-avatar-wall" class="invite-avatar-wall"></div>
+        <div id="project-invite-wall-status" class="style-status"></div>
+      </div>
+      <div class="account-section">
+        <div class="account-section-title-row">
           <div class="account-section-title">生成这部剧的邀请码</div>
         </div>
         <div class="form-grid team-invite-grid">
@@ -253,6 +262,28 @@
       <div class="modal-actions">
         <span class="spacer"></span>
         <button class="btn" type="button" data-close="project-invite-modal">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="invite-arrive-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card invite-arrive-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title" id="invite-arrive-title">有人邀请你加入项目</div>
+          <div class="modal-sub" id="invite-arrive-sub"></div>
+        </div>
+        <button class="modal-close" type="button" data-close="invite-arrive-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="invite-arrive-body">
+        <div class="invite-arrive-avatar" id="invite-arrive-avatar">?</div>
+        <div class="invite-arrive-text" id="invite-arrive-text"></div>
+      </div>
+      <div class="modal-actions">
+        <span id="invite-arrive-status" class="style-status"></span>
+        <span class="spacer"></span>
+        <button id="invite-arrive-decline" class="btn" type="button">先不加入</button>
+        <button id="invite-arrive-accept" class="btn primary" type="button">进入这部剧</button>
       </div>
     </div>
   </div>
@@ -1074,6 +1105,6 @@
   <input id="asset-import-input" type="file" accept="image/*" multiple hidden>
 
   <div id="toast" class="toast"></div>
-<script src="app.js?v=20261127h"></script>
+  <script src="app.js?v=20261127i"></script>
 </body>
 </html>
