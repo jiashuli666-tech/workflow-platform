@@ -655,6 +655,50 @@ class Handler(SimpleHTTPRequestHandler):
             return True
         return self.check_any_access(rid, write=True)
 
+    def project_member_rows(self, pid: str, presence: dict) -> list:
+        """某个项目的成员行（含 owner、在线状态）。presence 由调用方一次取好传进来。
+
+        owner 不在 project_org.project_members() 里（那个函数对外是"被邀请的人"）。
+        但成员条上不能少了主人自己——否则刚建的项目一个人都不显示。
+        """
+        owner_id = project_org.project_owner(pid)
+        rows = []
+        if owner_id:
+            rows.append({"user_id": owner_id, "role": "owner"})
+        rows.extend(
+            {"user_id": str(item.get("user_id") or ""), "role": item.get("role") or ""}
+            for item in project_org.project_members(pid)
+            if str(item.get("user_id") or "") != owner_id
+        )
+        members = []
+        for row in rows:
+            uid = row["user_id"]
+            if not uid:
+                continue
+            live = presence.get(uid) or {}
+            members.append(
+                {
+                    "user_id": uid,
+                    "role": row["role"],
+                    "display_name": live.get("display_name")
+                    or live.get("username")
+                    or uid,
+                    "avatar_color": live.get("avatar_color") or "",
+                    "online": bool(live.get("online")),
+                    "activity": str(live.get("activity") or ""),
+                    "is_owner": uid == owner_id,
+                }
+            )
+        return members
+
+    def presence_map(self, parsed) -> dict:
+        """一次取全员的在线状态。项目多的时候别每个项目各查一遍 accounts。"""
+        team = accounts.list_team(self.session_token(parsed))
+        return {
+            str(item.get("id") or item.get("user_id") or ""): item
+            for item in (team.get("members") or [])
+        }
+
     def request_device(self) -> dict:
         return {
             "device_name": unquote(
@@ -847,6 +891,8 @@ class Handler(SimpleHTTPRequestHandler):
                 )
             )
             items = []
+            # 一次取全员 presence，下面每个项目复用——别一个项目查一遍 accounts
+            presence = self.presence_map(parsed)
             for item in all_items:
                 pid = str(item.get("id") or "")
                 if pid not in visible:
@@ -856,6 +902,9 @@ class Handler(SimpleHTTPRequestHandler):
                     user_id=user_id, project_id=pid, global_role=role
                 )
                 summary["visibility"] = project_org.visibility_of(pid)
+                # 成员明细直接带出去：前端不用再对每个项目各发一次
+                # /api/project/members（7 个项目就是 7 个额外请求）
+                summary["members"] = self.project_member_rows(pid, presence)
                 items.append(summary)
             self.send_json({"items": items})
             return
@@ -866,43 +915,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             if not self.check_any_access(pid):
                 return
-            # 在线状态从 accounts 的 presence 取，projects 不管这块
-            team = accounts.list_team(self.session_token(parsed))
-            presence = {
-                str(item.get("id") or item.get("user_id") or ""): item
-                for item in (team.get("members") or [])
-            }
             owner_id = project_org.project_owner(pid)
-            # owner 不在 project_members() 里（它对外是"被邀请的人"）。
-            # 但成员条上不能少了主人自己——否则刚建的项目一个人都不显示，
-            # 看起来像功能没生效。这里只在本接口拼，不改数据层语义。
-            rows = []
-            if owner_id:
-                rows.append({"user_id": owner_id, "role": "owner"})
-            rows.extend(
-                {"user_id": str(item.get("user_id") or ""), "role": item.get("role") or ""}
-                for item in project_org.project_members(pid)
-                if str(item.get("user_id") or "") != owner_id
-            )
-            members = []
-            for row in rows:
-                uid = row["user_id"]
-                if not uid:
-                    continue
-                live = presence.get(uid) or {}
-                members.append(
-                    {
-                        "user_id": uid,
-                        "role": row["role"],
-                        "display_name": live.get("display_name")
-                        or live.get("username")
-                        or uid,
-                        "avatar_color": live.get("avatar_color") or "",
-                        "online": bool(live.get("online")),
-                        "activity": str(live.get("activity") or ""),
-                        "is_owner": uid == owner_id,
-                    }
-                )
+            members = self.project_member_rows(pid, self.presence_map(parsed))
             self.send_json(
                 {
                     "ok": True,
