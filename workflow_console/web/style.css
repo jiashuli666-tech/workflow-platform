@@ -65,9 +65,9 @@
   --backdrop-glass: blur(6px);
 
   /* 布局尺寸（B 步：侧栏/观察窗收窄提密度，圆角直角化） */
-  --size-sidebar: 268px;
+  --size-sidebar: 240px;
   --size-viewer: 340px;
-  --size-stage-row: 46px;
+  --size-stage-row: 36px;
   --radius-stage-card: 6px;
 }
 
@@ -139,8 +139,8 @@ body {
 }
 
 .topbar {
-  height: 58px;
-  flex: 0 0 58px;
+  height: 56px;
+  flex: 0 0 56px;
   display: grid;
   grid-template-columns: minmax(140px, 1fr) minmax(0, 2.2fr) auto;
   align-items: center;
@@ -8583,4 +8583,33 @@ body {
 .composer,
 .composer-pill {
   border-radius: 8px;
+}
+
+/* ===== C 追加：密度收紧（ui-ux-pro-max「data-dense-dashboard」标尺） =====
+   grid-gap 8px / card-padding 12px / 数字等宽；改前基线见提交信息。 */
+.stage-card,
+.group-items {
+  padding: 12px;
+}
+
+.stage-card,
+.group-items,
+.step-list {
+  gap: 8px;
+}
+
+/* 数字类（集数/进度/剩余次数/字节）等宽对齐 */
+.stage-meta,
+.project-menu-meta,
+.subtask-count,
+.run-progress-num {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/* ===== C2 追加：元信息字号地板（迁移基线遗留 8px，实测可读性差） ===== */
+.project-menu-meta,
+.stage-meta,
+.group-title {
+  font-size: 11.5px;
 }
