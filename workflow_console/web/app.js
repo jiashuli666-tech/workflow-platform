@@ -465,7 +465,40 @@ async function apiJson(path, options = {}) {
   if (!response.ok && !data?.error) {
     throw new Error(data?.error || `${response.status} ${response.statusText}`);
   }
+  // 会话失效（不是「没有权限」，而是「没登录」）：停掉所有需要身份的后台轮询，
+  // 只弹一次登录框。否则未登录的客户端会每 20 秒发一次 401、反复打断工作。
+  if (response.status === 401 && data?.requires_login) {
+    handleSessionExpired();
+  }
   return data;
+}
+
+let sessionExpiredHandled = false;
+
+function stopSessionScopedTimers() {
+  stopPresenceHeartbeat();
+  stopPhotoshopPolling();
+  stopAssetPolling();
+  stopBusyTimer();
+  stopProgressPolling();
+  if (state.hanshuangAssetImportTimer) {
+    clearInterval(state.hanshuangAssetImportTimer);
+    state.hanshuangAssetImportTimer = null;
+  }
+  if (state.batchTimer) {
+    clearInterval(state.batchTimer);
+    state.batchTimer = null;
+  }
+}
+
+function handleSessionExpired(hint = {}) {
+  setAccountToken("");
+  state.account = null;
+  state.accountLoginRequired = true;
+  stopSessionScopedTimers();
+  if (sessionExpiredHandled) return;
+  sessionExpiredHandled = true;
+  showLoginModal(hint);
 }
 
 function accountToken() {
@@ -503,6 +536,7 @@ function renderSecurityBanner() {
 
 function applyAccountUser(user, session = null) {
   if (!user) return;
+  sessionExpiredHandled = false;
   state.account = user;
   if (session?.token) setAccountToken(session.token);
   const initials = user.initials || "我";
@@ -559,6 +593,7 @@ async function loadAccount() {
     });
     if (data.requires_setup) {
       state.accountLoginRequired = true;
+      stopSessionScopedTimers();
       showLoginModal(data.owner_hint || {});
       $("login-status").textContent =
         data.error || "请先在本机设置所有者登录密码";
@@ -571,6 +606,9 @@ async function loadAccount() {
     renderSecurityBanner();
     if (data.requires_login) {
       state.accountLoginRequired = true;
+      setAccountToken("");
+      stopSessionScopedTimers();
+      sessionExpiredHandled = true;
       showLoginModal(data.owner_hint || {});
       return false;
     }
@@ -629,6 +667,8 @@ document.addEventListener("visibilitychange", () => {
 });
 
 function showLoginModal(hint = {}) {
+  // 已经弹着就别重置表单 —— 用户输到一半被清空比弹窗更打断人。
+  if (!$("login-modal").classList.contains("hidden")) return;
   const joinCode = new URLSearchParams(location.search).get("join") || "";
   $("account-modal").classList.add("hidden");
   $("login-username").value = hint.username || "owner";
@@ -1681,9 +1721,10 @@ async function logoutAccount() {
     });
   } catch {}
   setAccountToken("");
-  stopPresenceHeartbeat();
+  stopSessionScopedTimers();
   state.account = null;
   state.accountLoginRequired = true;
+  sessionExpiredHandled = true;
   $("profile-initials").textContent = "我";
   $("profile").style.background = "var(--bg)";
   $("profile").style.color = "var(--muted)";
