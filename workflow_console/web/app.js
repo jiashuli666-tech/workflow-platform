@@ -919,13 +919,16 @@ async function loadDeviceScan(force = false) {
 
 function envCheckRow(item) {
   const ok = Boolean(item?.ok);
+  const optional = Boolean(item?.optional);
+  const state = ok ? "正常" : optional ? "未配置" : "异常";
+  const stateClass = ok ? "ok" : optional ? "optional" : "bad";
   const detail = String(item?.detail || "");
   const name = escapeHtml(item?.name || "");
   const title = escapeHtml(detail);
-  return `<div class="env-check-item ${ok ? "ok" : "bad"}">
+  return `<div class="env-check-item ${stateClass}">
     <span class="env-check-dot"></span>
     <span class="env-check-name">${name}</span>
-    <span class="env-check-state">${ok ? "正常" : "异常"}</span>
+    <span class="env-check-state">${state}</span>
     <span class="env-check-detail" title="${title}">${title}</span>
   </div>`;
 }
@@ -936,21 +939,31 @@ function renderEnvCheck(data) {
   if (!list || !summary) return;
   const checks = Array.isArray(data?.checks) ? data.checks : [];
   summary.classList.remove("ok", "bad");
+  summary.classList.remove("partial");
   if (!checks.length) {
     summary.textContent = "没有拿到检测结果。";
     list.innerHTML = "";
     return;
   }
-  const failed = checks.filter((item) => !item.ok);
+  // 可选依赖（magpie、寒霜、剪映、业务路径）在新机器上没配置是正常的，
+  // 单独算「未配置」，不进异常；摘要只按必需项给红绿。
+  const requiredFailed = checks.filter((item) => !item.ok && !item.optional);
+  const optionalFailed = checks.filter((item) => !item.ok && item.optional);
   const passed = checks.filter((item) => item.ok);
-  if (failed.length) {
+  const optionalMissing = optionalFailed.length;
+  if (requiredFailed.length) {
     summary.classList.add("bad");
-    summary.textContent = `${failed.length} 项异常 · 共 ${checks.length} 项，异常项已排在最前`;
+    summary.textContent = `${requiredFailed.length} 项异常 · 共 ${checks.length} 项，异常项已排在最前`;
+  } else if (optionalMissing) {
+    summary.classList.add("partial");
+    summary.textContent = `必需项全部正常 · ${optionalMissing} 项可选依赖未配置（不影响基本使用）· 共 ${checks.length} 项`;
   } else {
     summary.classList.add("ok");
     summary.textContent = `全部正常 · 共 ${checks.length} 项`;
   }
-  list.innerHTML = [...failed, ...passed].map(envCheckRow).join("");
+  // 排序：异常最前，其次未配置的可选依赖，再是正常项
+  const rank = (item) => (item.ok ? 2 : item.optional ? 1 : 0);
+  list.innerHTML = [...checks].sort((a, b) => rank(a) - rank(b)).map(envCheckRow).join("");
 }
 
 async function loadEnvCheck() {
@@ -961,6 +974,7 @@ async function loadEnvCheck() {
   state.envCheck = null;
   if (button) button.disabled = true;
   summary.classList.remove("ok", "bad");
+  summary.classList.remove("partial");
   summary.textContent = "正在检测…";
   list.innerHTML = `<div class="viewer-empty">正在检测路径与依赖…</div>`;
   try {

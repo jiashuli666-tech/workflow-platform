@@ -587,6 +587,12 @@ body {
   color: var(--bad);
 }
 
+.env-check-summary.partial {
+  border-color: color-mix(in srgb, var(--warn) 30%, var(--line));
+  background: color-mix(in srgb, var(--warn) 7%, transparent);
+  color: var(--warn);
+}
+
 .env-check-list {
   display: grid;
   gap: 5px;
@@ -640,6 +646,16 @@ body {
 .env-check-item.bad .env-check-state {
   background: color-mix(in srgb, var(--bad) 10%, transparent);
   color: var(--bad);
+}
+
+/* 可选依赖没配置是正常状态（同事刚装好的机器），灰显，不算异常 */
+.env-check-item.optional .env-check-dot {
+  background: var(--soft);
+}
+
+.env-check-item.optional .env-check-state {
+  background: color-mix(in srgb, var(--soft) 14%, transparent);
+  color: var(--muted);
 }
 
 .env-check-detail {
