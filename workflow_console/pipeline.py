@@ -1492,15 +1492,11 @@ def chat(run_id: str, message: str, model: str | None = None) -> dict:
         and not ui_actions
         and not _chat_is_question(text)
         and not re.search(r"(不要|别|先不|暂不|不用)", text)
-        and re.search(
-            r"(拆集|分集|资产|人物|场景|道具|预演|白膜|分镜|质检|风格|工序|继续|下一步)",
-            text,
-        )
-        and re.search(
-            r"(帮我|给我|请你|麻烦|开始|执行|生成|跑|确认|撤回|回退|改成|换成|切换|批量|同步|归档|继续|下一步|补)",
-            text,
-        )
     ):
+        # 走模型规划。原来这里要求同时含「工序词」和「请求词」才肯进门，
+        # 「把第3集的白膜重跑一下」这种没有「帮我/跑」双词组合的口语会被
+        # 挡在门外，只能落到普通问答。模型规划本身有动作白名单兜底，
+        # 规划不出动作就自然落到后面的问答分支，不需要在门口卡那么死。
         model_actions, model_reply = _chat_model_plan(state, text, model_id)
         actions = model_actions
 
@@ -1535,6 +1531,8 @@ def chat(run_id: str, message: str, model: str | None = None) -> dict:
                 _chat_action_label(action) for action in actions
             ]
             answer = "已执行：" + "；".join(summaries) + "。"
+            if model_reply:
+                answer = f"{model_reply}\n{answer}"
         else:
             failed = executed.get("failed_action") or (actions[0] if actions else {})
             answer = (
