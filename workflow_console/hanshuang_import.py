@@ -43,6 +43,20 @@ WORKS_ROOT = Path(
 RUNS_ROOT = config.WORKSPACE / "_inbox" / "pipelines"
 BACKUP_ROOT = config.WORKSPACE / "_备份" / "寒霜"
 LOG_PATH = config.WORKSPACE / "_日志" / "hanshuang_import.jsonl"
+
+# 沙箱模式下把「寒霜自己的落盘位置」也一起挪走
+# --------------------------------------------
+# config.py 的闸门只换了 HANSHUANG_DB / HANSHUANG_APP。但真正写盘的不止库：
+# 工程目录（每部剧的分镜、素材、导出）、备份目录、日志都还是真实位置。
+# 也就是说 `WORKFLOW_SANDBOX=1` 下跑一次 apply，库写不进去、工程目录照样被写
+# ——半个闸门比没有闸门更危险，因为它让人以为已经隔离了。
+# 这里统一落到 config 给的占位目录（同 TEMP 下、故意不存在的那个），
+# 任何写入立刻失败。非沙箱时这三行不执行，生产行为零变化。
+if getattr(config, "_SANDBOX_MODE", False):
+    _SANDBOX_ROOT = Path(config.HANSHUANG_DB).parent
+    WORKS_ROOT = _SANDBOX_ROOT / "Works"
+    BACKUP_ROOT = _SANDBOX_ROOT / "_备份" / "寒霜"
+    LOG_PATH = _SANDBOX_ROOT / "hanshuang_import.jsonl"
 ASSET_API = "http://hanshuang.xgdr.cc/api"
 ASSET_CREDENTIAL_SCRIPT = Path(
     os.environ.get("WORKFLOW_HANSHUANG_IMPORT_SCRIPT", "").strip()
