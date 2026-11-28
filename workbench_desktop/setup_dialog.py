@@ -285,26 +285,54 @@ class SetupWindow:
             self.status.configure(text=f"安装失败：{exc}", fg="#e07a7a")
 
     def download_embedded_python(self, install_dir: Path) -> Path | None:
+        """解压随包携带的嵌入式 Python。
+
+        以前这里是「从 EMBEDDED_PYTHON_URL 下载」——但那个常量从来没定义过，
+        所以任何选「自动下载嵌入式 Python」的用户（这是默认选项）点安装必然失败：
+        `name 'EMBEDDED_PYTHON_URL' is not defined`。2026-11-28 真机安装时暴露。
+
+        现在改成用安装包里自带的 payload/python-embed.zip：
+        - 不需要联网，装的时候不会卡在下载上
+        - 这个 zip 由 tools/build_embed_python.py 生成，里面已经带好 Pillow
+          （server.py 顶层 import video_qc → PIL，缺了整个工作台起不来）
+        """
         python_dir = install_dir / "python"
         python_dir.mkdir(parents=True, exist_ok=True)
-        zip_path = python_dir / "python-embed.zip"
+        bundled = PAYLOAD_DIR / "python-embed.zip"
         try:
-            self.status.configure(text="正在下载嵌入式 Python…", fg="#9a9aa3")
-            self.root.update_idletasks()
-            with urllib.request.urlopen(EMBEDDED_PYTHON_URL, timeout=120) as response:
-                zip_path.write_bytes(response.read())
+            if not bundled.is_file():
+                self.status.configure(
+                    text=f"安装包缺少嵌入式 Python：{bundled.name}（先跑 tools/build_embed_python.py）",
+                    fg="#e07a7a",
+                )
+                return None
             self.status.configure(text="正在解压嵌入式 Python…", fg="#9a9aa3")
             self.root.update_idletasks()
-            with zipfile.ZipFile(zip_path) as archive:
+            with zipfile.ZipFile(bundled) as archive:
                 archive.extractall(python_dir)
-            zip_path.unlink()
             exe = python_dir / "python.exe"
             if not exe.is_file():
                 self.status.configure(text="嵌入式 Python 解压失败", fg="#e07a7a")
                 return None
-            return exe
+            # 装完立刻验一次 Pillow：缺了的话工作台双击没反应，不如现在就说清楚
+            probe = subprocess.run(
+                [str(exe), "-c", "import PIL; print(PIL.__version__)"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            if probe.returncode != 0:
+                self.status.configure(
+                    text="嵌入式 Python 缺少 Pillow，工作台无法启动（请重新生成安装包）",
+                    fg="#e07a7a",
+                )
+                return None
+            # 桌面壳用 pythonw.exe 起服务（无控制台窗口）；退回 python.exe 也能跑，
+            # 只是会一直挂一个黑框。包内两个都有，优先 pythonw。
+            pythonw = python_dir / "pythonw.exe"
+            return pythonw if pythonw.is_file() else exe
         except Exception as exc:
-            self.status.configure(text=f"下载 Python 失败：{exc}", fg="#e07a7a")
+            self.status.configure(text=f"解压 Python 失败：{exc}", fg="#e07a7a")
             return None
 
     def register_to_cloud(self, base_url: str, target: Path, port: int):

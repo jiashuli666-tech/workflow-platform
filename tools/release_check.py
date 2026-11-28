@@ -289,8 +289,64 @@ def cmd_check(allow_dirty: bool = False) -> int:
     for line in drift_notes:
         print(f"    {line}")
 
+    print("\n[17] 嵌入式 Python 包（安装器用它启动工作台，缺 Pillow 会起不来）")
+    embed_ok, embed_lines = check_embed_python()
+    if embed_ok:
+        print("    OK")
+    else:
+        for line in embed_lines:
+            print(f"    {line}")
+        fail += 1
+
     print(f"\n=== 共 {fail} 个阻塞项 ===")
     return 1 if fail else 0
+
+
+def check_embed_python() -> tuple[bool, list[str]]:
+    """安装器自带的嵌入式 Python 能不能启动工作台。
+
+    为什么要有这条
+    --------------
+    安装器默认选「自动下载嵌入式 Python」，装完用它跑 server.py。
+    官方 embed 包是裸解释器、没有 Pillow，而 server.py 顶层 `import video_qc`、
+    video_qc 顶层 `from PIL import Image` —— 装完双击没反应，日志里是
+    `ModuleNotFoundError: No module named 'PIL'`。2026-11-28 真机安装踩到。
+
+    另一个更早的坑：安装器里写的 EMBEDDED_PYTHON_URL 从来没定义过，
+    所以那个「自动下载」分支对任何人都是必失败。现在改成用包内自带的 zip。
+
+    这条检查只看 zip 里有没有 Pillow 和 python312._pth 里的搜索路径，
+    不实际启动（体检要快）；启动验证在 tools/build_embed_python.py 里做。
+    """
+    import zipfile as _zipfile
+
+    target = ROOT / "workbench_desktop" / "payload" / "python-embed.zip"
+    if not target.is_file():
+        return False, [
+            f"缺少 {rel(target)}（安装器无法启动工作台）",
+            "跑 py -3.12 tools/build_embed_python.py 生成",
+        ]
+    try:
+        with _zipfile.ZipFile(target) as zf:
+            names = zf.namelist()
+            pth = ""
+            if "python312._pth" in names:
+                pth = zf.read("python312._pth").decode("utf-8", "replace")
+    except Exception as exc:
+        return False, [f"{rel(target)} 不是完整 zip：{exc}"]
+
+    problems: list[str] = []
+    if not any(n.startswith("Lib/site-packages/PIL/") for n in names):
+        problems.append(
+            "包内没有 Pillow（server.py → video_qc → PIL，缺了整个工作台起不来）"
+        )
+    if "Lib/site-packages" not in pth:
+        problems.append("python312._pth 里没有 Lib/site-packages，装进去也 import 不到")
+    if not {"python.exe", "pythonw.exe"} & set(names):
+        problems.append("缺少 python.exe / pythonw.exe")
+    if problems:
+        problems.append("跑 py -3.12 tools/build_embed_python.py 重新生成")
+    return (not problems), problems
 
 
 # 中文 Windows 的 cmd 按 GBK(cp936) 解析批处理。UTF-8 的中文注释会被当成乱码命令执行，
