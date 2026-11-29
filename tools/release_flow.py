@@ -350,7 +350,7 @@ def step_gui() -> bool:
         print(f"\n>>> {Path(exe).name}")
         res = subprocess.run(
             [sys.executable, str(TOOLS / "verify_exe.py"),
-             "--exe", exe, "--title", title],
+             "--exe", exe, "--title", title, "--wait", "40"],
             cwd=str(ROOT),
             capture_output=True,
             text=True,
