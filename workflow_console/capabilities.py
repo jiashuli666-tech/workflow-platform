@@ -50,7 +50,7 @@ MODEL_TASK_DEFAULT_MODEL = config.MODEL_TASK_DEFAULT_MODEL
 # 换环境时可用 WORKFLOW_STORYBOARD_MODEL 覆盖；模型不可用会自动回退。
 MODEL_STORYBOARD_DEFAULT = (
     os.environ.get("WORKFLOW_STORYBOARD_MODEL", "").strip()
-    or "gpt5-6-sol/gpt-5.6-sol"
+    or "group/never-stuck"
 )
 MODEL_TIMEOUT = max(config.MODEL_TASK_TIMEOUT, 600)
 
