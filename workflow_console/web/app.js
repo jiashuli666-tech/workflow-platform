@@ -8105,9 +8105,13 @@ function renderDashboard(model) {
         .map((item) => {
           const at = String(item.at || "");
           const time = at.includes("T") ? at.split("T")[1].slice(0, 5) : at.slice(-5);
-          return `<div class="a-row"><span class="a-time">${escapeHtml(time)}</span><span>${escapeHtml(
-            String(item.text || "").slice(0, 80)
-          )}</span></div>`;
+          // 日志原文可能有几千字（寒霜落库预检那种），一行就把列表撑爆。
+          // 列表只给 60 字，全文放 title，鼠标停一下就能看。
+          const full = String(item.text || "");
+          const short = full.length > 60 ? `${full.slice(0, 60)}…` : full;
+          return `<div class="a-row" title="${escapeHtml(full)}"><span class="a-time">${escapeHtml(
+            time
+          )}</span><span class="a-text">${escapeHtml(short)}</span></div>`;
         })
         .join("")
     : `<div class="dash-empty">还没有动态。</div>`;
@@ -8273,6 +8277,13 @@ function syncComposerOffset() {
   const reserved = parseFloat(getComputedStyle(log).paddingBottom) || 0;
   const offset = Math.max(0, Math.round(composer.offsetHeight + 16 - reserved));
   const value = `${offset}px`;
+  // 仪表盘是独立滚动区，输入条压不到它（它是 absolute 盖在 .chat 上），
+  // 所以按输入条实测高度给它留白；输入框多行变高时会跟着更新。
+  // 这一句必须放在提前 return 之前，否则高度没变时永远不会写。
+  document.documentElement.style.setProperty(
+    "--dash-composer-space",
+    `${Math.round(composer.offsetHeight + 32)}px`
+  );
   if (state.composerOffset === value) return;
   state.composerOffset = value;
   document.documentElement.style.setProperty("--composer-offset", value);

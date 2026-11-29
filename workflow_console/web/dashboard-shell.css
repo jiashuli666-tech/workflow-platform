@@ -57,8 +57,11 @@
 
 .dash-scroll {
   /* 底部要给输入条留位置：它是绝对定位在 .chat 底部的，
-     不留白的话最后一屏内容会被它压住（实测 1440 下被盖住约 90px）。 */
-  padding: 22px clamp(16px, 2.6vw, 34px) calc(150px + env(safe-area-inset-bottom));
+     不留白的话最后一屏内容会被它压住。
+     高度不写死：app.js 的 syncComposerOffset() 会把输入条实测高度 + 32px
+     写进 --dash-composer-space（输入框多行变高时同步跟上）。 */
+  padding: 22px clamp(16px, 2.6vw, 34px)
+    calc(var(--dash-composer-space, 150px) + env(safe-area-inset-bottom));
 }
 
 .dash-grid {
