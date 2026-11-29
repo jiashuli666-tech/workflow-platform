@@ -1084,6 +1084,16 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             self.send_json({"ok": True, **projects.load_thread(project_id)})
             return
+        if parsed.path == "/api/dashboard":
+            # 仪表盘一次拿全：kpis / assets / storyboard / stages / activity。
+            # query 用 id=<run_id>，跟其它接口一致，项目闸能直接按 run→project 判权。
+            query = parse_qs(parsed.query)
+            run_id = (query.get("id") or [""])[0].strip()
+            if not run_id:
+                self.send_json({"ok": False, "error": "缺少流水线 id"}, 400)
+                return
+            self.send_json(pipeline.dashboard(run_id))
+            return
         if parsed.path == "/api/pipeline/state":
             query = parse_qs(parsed.query)
             run_id = (query.get("id") or [""])[0]

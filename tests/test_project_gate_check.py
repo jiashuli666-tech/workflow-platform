@@ -240,8 +240,8 @@ class RealServerTest(unittest.TestCase):
         # 这个数字变了就说明接口增删了，要回来确认新接口有没有过闸。
         # 149 -> 151：定点邀请两条（members/invite 带 project_id 过闸、
         # invite/answer 带 invite_id 由 accounts 自己校验归属）。
-        self.assertEqual(len(self.routes), 151, "路由总数变了，重新核对文档里的数字")
-        self.assertEqual(len(uniq), 149, "去重后路由数变了")
+        self.assertEqual(len(self.routes), 152, "路由总数变了，重新核对文档里的数字")
+        self.assertEqual(len(uniq), 150, "去重后路由数变了")
 
     def test_gate_worklist_size(self) -> None:
         # 86 而不是 87：第一版固定看 14 行，把 `/api/projects`、`/api/pipeline/runs`
@@ -256,7 +256,7 @@ class RealServerTest(unittest.TestCase):
         # 89 -> 90：新增 POST /api/project/members/invite（body 带 project_id）。
         # invite/answer 带的是 invite_id，工具不把它算进 needs——那道闸在
         # accounts.answer_direct_invite 里按 target_user_id 判归属。
-        self.assertEqual(len(needs), 90, "需要过闸的接口数变了")
+        self.assertEqual(len(needs), 91, "需要过闸的接口数变了")
 
     def test_executor_route_is_gated(self) -> None:
         """/api/pipeline/manual/executor 是执行器入口，必须带 run_id 过闸。

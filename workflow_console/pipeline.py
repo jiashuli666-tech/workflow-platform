@@ -11100,6 +11100,95 @@ def save_stage_content(
     return {"ok": True, "state": state}
 
 
+def dashboard(run_id: str) -> dict:
+    """仪表盘首页要的全部数字，一次请求给全。
+
+    每个字段都来自 state 里已经存在的记录，**算不出来就是 None，不用 0 冒充**：
+    0 会被前端渲染成「零」，而「没做过」和「结果是零」在界面上是两回事。
+
+    资产数取 `stages.assets.result.counts`（流水线自己统计的口径），
+    不是 `资产清单.json` 里的条目数 —— 两者不一样（清单里同一角色可能有多个
+    服装版本，文件数是 142、统计口径是 80），界面上必须跟工序结果一致。
+    """
+    state = _load(run_id)
+    if not state:
+        return {"ok": False, "error": "流水线不存在"}
+    stages = state.get("stages") or {}
+    manual = state.get("manual_stages") or {}
+    episodes = _episode_numbers(state)
+
+    def result_of(stage_key: str) -> dict:
+        return (stages.get(stage_key) or {}).get("result") or {}
+
+    asset_counts = result_of("assets").get("counts") or {}
+    sb = result_of("storyboard")
+    check = result_of("storyboard_check")
+    check_stdout = str(check.get("stdout") or "")
+
+    def number(pattern: str, text: str) -> int | None:
+        match = re.search(pattern, text)
+        return int(match.group(1)) if match else None
+
+    stage_rows = []
+    seen: set[str] = set()
+    for key, label in STAGE_LABELS.items():
+        item = stages.get(key) or {}
+        seen.add(key)
+        stage_rows.append(
+            {"key": key, "label": label, "status": item.get("status") or "pending"}
+        )
+    for key, label in MANUAL_STAGE_LABELS.items():
+        item = manual.get(key) or {}
+        if not item or key in seen:
+            continue
+        stage_rows.append(
+            {"key": key, "label": label, "status": item.get("status") or "pending"}
+        )
+
+    done = sum(1 for row in stage_rows if row["status"] == "done")
+    return {
+        "ok": True,
+        "run_id": run_id,
+        "drama": state.get("drama") or "",
+        "project_id": state.get("project_id") or "",
+        "style": state.get("style_dir") or "",
+        "selected_episode": state.get("selected_episode") or "",
+        "updated_at": state.get("updated_at") or "",
+        "kpis": {
+            "episodes": len(episodes) or None,
+            "stages_done": done,
+            "stages_total": len(stage_rows),
+        },
+        "assets": {
+            "characters": asset_counts.get("人物"),
+            "locations": asset_counts.get("场景"),
+            "items": asset_counts.get("道具"),
+            "total": asset_counts.get("total"),
+        }
+        if asset_counts
+        else None,
+        "storyboard": {
+            "total": sb.get("total"),
+            "completed": sb.get("completed"),
+            "failed": sb.get("failed"),
+            "chars": sb.get("chars"),
+        }
+        if sb
+        else None,
+        "storyboard_check": {
+            "episode": check.get("episode"),
+            "segments": number(r"段数\s*(\d+)", check_stdout),
+            "shots": number(r"镜头\s*(\d+)", check_stdout),
+            "lines": number(r"台词\s*(\d+)", check_stdout),
+            "issues": 0 if "问题: 无" in check_stdout else None,
+        }
+        if check
+        else None,
+        "stages": stage_rows,
+        "activity": list(state.get("events") or [])[-8:],
+    }
+
+
 def state(run_id: str) -> dict:
     state = _load(run_id)
     if not state:
