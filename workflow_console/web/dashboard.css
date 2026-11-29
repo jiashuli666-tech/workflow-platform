@@ -1,0 +1,6 @@
+/* ===== 仪表盘视觉层（Gemini 负责） =====
+   这个文件目前是占位：index.html 已经引用它，先避免 404。
+   结构/布局在 dashboard-shell.css（ChatGPT），这里只放颜色、毛玻璃、
+   渐变卡、圆角、明暗配色这类视觉规则。
+   参考稿：logs/ui_redesign/preview/option_a_light.png / option_a_dark.png
+   颜色一律用现有 token（--surface / --line / --text / --muted …），不硬编码。 */

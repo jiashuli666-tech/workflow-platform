@@ -17,11 +17,19 @@
   </script>
   <link rel="stylesheet" href="style.css?v=20261127k">
   <link rel="stylesheet" href="invite-widget.css?v=20261127a">
+  <link rel="stylesheet" href="dashboard-shell.css?v=20261129a">
+  <link rel="stylesheet" href="dashboard.css?v=20261129a">
 </head>
 <body>
   <div class="app">
     <header class="topbar">
-      <button id="toggle-sidebar" class="workbench" type="button">工作台</button>
+      <div class="top-left">
+        <button id="toggle-sidebar" class="workbench" type="button">工作台</button>
+        <nav id="view-switch" class="view-switch" role="tablist" aria-label="视图切换">
+          <button id="view-tab-dashboard" class="view-tab is-active" type="button" role="tab" aria-selected="true" data-view="dashboard">仪表盘</button>
+          <button id="view-tab-workflow" class="view-tab" type="button" role="tab" aria-selected="false" data-view="workflow">工序</button>
+        </nav>
+      </div>
 
       <div class="drama-center">
         <div class="project-switcher">
@@ -126,6 +134,24 @@
       <div id="resizer" class="resizer" title="拖动调整宽度；双击复位"></div>
 
       <section class="chat">
+        <div id="dashboard-view" class="dash hidden">
+          <div class="dash-scroll">
+            <div class="dash-grid">
+              <div class="dash-main">
+                <div class="dash-hello">
+                  <h1 id="dash-greeting">仪表盘</h1>
+                  <p id="dash-subtitle">选择一部剧后显示进度。</p>
+                  <div id="dash-chips" class="dash-chips"></div>
+                </div>
+                <div id="dash-kpis" class="dash-kpis"></div>
+                <div id="dash-cards" class="dash-cards"></div>
+                <div id="dash-activity" class="dash-activity"></div>
+              </div>
+              <aside id="dash-side" class="dash-side"></aside>
+            </div>
+          </div>
+        </div>
+
         <div id="chat-log" class="chat-log">
           <div class="chat-empty" id="chat-empty">
             <h1>拖入剧本</h1>
@@ -1101,6 +1127,6 @@
   <input id="asset-import-input" type="file" accept="image/*" multiple hidden>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=20261128b"></script>
+  <script src="app.js?v=20261129c"></script>
 </body>
 </html>

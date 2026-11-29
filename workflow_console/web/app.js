@@ -92,6 +92,7 @@ const state = {
   executorVideoDraft: "",
   model: localStorage.getItem("pipeline-model") || "workbuddy/auto",
   autoRun: localStorage.getItem("pipeline-auto") === "1",
+  view: localStorage.getItem("workbench-view") || "dashboard",
   collapsed: new Set(),
   sidebarHidden: localStorage.getItem("pipeline-sidebar-hidden") === "1",
   busy: null,
@@ -7922,6 +7923,311 @@ function handleSubtaskOpen(action) {
   return renderAll(true);
 }
 
+// ===== 仪表盘视图 =====
+// 数据只有一个来源：GET /api/dashboard?id=<run_id>。
+// 算不出来的字段后端给 null，这里一律显示「—」，绝不用 0 冒充
+// （「没做过」和「结果是零」在界面上是两回事，这条是 2026-11-29 定的）。
+const DASH_EMPTY = "—";
+
+function dashValue(value, suffix = "") {
+  if (value === null || value === undefined || value === "") return DASH_EMPTY;
+  const num = Number(value);
+  if (!Number.isFinite(num)) return DASH_EMPTY;
+  return `${num.toLocaleString("zh-CN")}${suffix}`;
+}
+
+function dashStatusLabel(status) {
+  return (
+    {
+      done: "已完成",
+      running: "运行中",
+      needs_confirmation: "待确认",
+      pending: "待开始",
+      error: "未通过",
+    }[status] || "待开始"
+  );
+}
+
+function dashNormalize(data) {
+  const kpis = data.kpis || {};
+  const stagesRaw = data.stages;
+  const stageItems = Array.isArray(stagesRaw)
+    ? stagesRaw
+    : Array.isArray(stagesRaw?.items)
+      ? stagesRaw.items
+      : [];
+  const counts = kpis.assets || data.assets || {};
+  const check = data.check || data.storyboard_check || null;
+  // 后端 36e72b1 起 stages 是数组（每项带 status）。分类计数缺字段时
+  // 直接按同一份 items 数出来，不猜、不写死。
+  const countStatus = (status) =>
+    stageItems.filter((item) => item.status === status).length;
+  return {
+    drama: data.drama || "",
+    style: data.style || "",
+    episode: data.selected_episode || "",
+    updatedAt: data.updated_at || "",
+    episodes: kpis.episodes,
+    assetsTotal: kpis.assets_total ?? counts.total,
+    assets: {
+      人物: counts["人物"] ?? counts.characters,
+      场景: counts["场景"] ?? counts.locations,
+      道具: counts["道具"] ?? counts.items,
+    },
+    membersTotal: kpis.members_total,
+    membersOnline: kpis.members_online,
+    storyboard: data.storyboard || null,
+    check: check && {
+      episode: check.episode,
+      checked: check.checked !== false && (check.issues !== null || check.problems !== null || check.checked === true),
+      problems: check.problems ?? check.issues,
+      segs: check.segs ?? check.segments,
+      shots: check.shots,
+      lines: check.lines,
+    },
+    stages: {
+      total: kpis.stages_total ?? stagesRaw?.total,
+      done: kpis.stages_done ?? stagesRaw?.done,
+      needsConfirmation:
+        stagesRaw?.needs_confirmation ??
+        (stageItems.length ? countStatus("needs_confirmation") : null),
+      pending:
+        stagesRaw?.pending ?? (stageItems.length ? countStatus("pending") : null),
+      items: stageItems,
+    },
+    projects: Array.isArray(data.projects) ? data.projects : [],
+    activity: Array.isArray(data.activity) ? data.activity : [],
+  };
+}
+
+function renderDashboard(model) {
+  const greeting = $("dash-greeting");
+  const subtitle = $("dash-subtitle");
+  if (!greeting || !subtitle) return;
+  if (!model) {
+    greeting.textContent = "仪表盘";
+    subtitle.textContent = "还没有选中剧集。先在上方选一部剧，或拖入剧本新建。";
+    $("dash-kpis").innerHTML = `<div class="dash-empty">还没有项目。</div>`;
+    $("dash-cards").innerHTML = "";
+    $("dash-activity").innerHTML = "";
+    $("dash-side").innerHTML = "";
+    $("dash-chips").innerHTML = "";
+    return;
+  }
+  const hour = new Date().getHours();
+  const when = hour < 6 ? "凌晨好" : hour < 12 ? "上午好" : hour < 18 ? "下午好" : "晚上好";
+  const name = state.account?.display_name || "";
+  greeting.textContent = name ? `${when}，${name}` : when;
+
+  const bits = [`《${model.drama}》`];
+  if (model.style) bits.push(model.style);
+  if (model.episode) bits.push(`第 ${model.episode} 集`);
+  subtitle.textContent = bits.join(" · ");
+
+  const sb = model.storyboard;
+  const sbDone = sb?.completed ?? null;
+  const sbTotal = sb?.total ?? null;
+  const sbFailed = sb?.failed ?? null;
+  const check = model.check;
+  const stageInfo = model.stages;
+
+  const chips = [
+    `<button class="dash-chip" type="button" data-dash-action="visibility">设为私密</button>`,
+    `<button class="dash-chip" type="button" data-dash-action="invite">邀请成员</button>`,
+    `<button class="dash-chip" type="button" data-dash-action="add">添加项目</button>`,
+    `<button class="dash-chip" type="button" data-dash-action="style">切换风格</button>`,
+  ].join("");
+  $("dash-chips").innerHTML = chips;
+
+  $("dash-kpis").innerHTML = `
+    <div class="dash-kpi">
+      <div class="k-label">全剧集数</div>
+      <div class="k-value">${dashValue(model.episodes, " 集")}</div>
+      <div class="k-sub">${model.episode ? `当前第 ${escapeHtml(model.episode)} 集` : "总集数"}</div>
+    </div>
+    <div class="dash-kpi">
+      <div class="k-label">资产总数</div>
+      <div class="k-value">${dashValue(model.assetsTotal, " 项")}</div>
+      <div class="k-sub">人物 ${dashValue(model.assets.人物)} · 场景 ${dashValue(model.assets.场景)} · 道具 ${dashValue(model.assets.道具)}</div>
+    </div>
+    <div class="dash-kpi">
+      <div class="k-label">团队成员</div>
+      <div class="k-value">${dashValue(model.membersTotal, " 人")}</div>
+      <div class="k-sub">${dashValue(model.membersOnline)} 人在线</div>
+    </div>`;
+
+  const sbPercent =
+    Number.isFinite(sbDone) && Number.isFinite(sbTotal) && sbTotal > 0
+      ? Math.round((sbDone / sbTotal) * 100)
+      : null;
+  $("dash-cards").innerHTML = `
+    <article class="dash-card">
+      <div class="c-title">出分镜</div>
+      <div class="c-big">${dashValue(sbDone)}<small>/ ${dashValue(sbTotal)} 集</small></div>
+      <div class="c-bar"><i style="width:${sbPercent === null ? 0 : sbPercent}%"></i></div>
+      <div class="c-foot">${
+        sbFailed === null || sbFailed === undefined
+          ? "失败数：—"
+          : sbFailed === 0
+            ? "全部完成 · 0 集失败"
+            : `${sbFailed} 集失败，需要重跑`
+      }</div>
+    </article>
+    <article class="dash-card">
+      <div class="c-title">${check?.episode ? `第 ${escapeHtml(check.episode)} 集分镜质检` : "分镜质检"}</div>
+      <div class="c-big">${check?.problems === null || check?.problems === undefined ? DASH_EMPTY : check.problems}<small>${check?.checked ? "处问题" : ""}</small></div>
+      <div class="c-foot">${
+        !check?.checked
+          ? "还没做过质检"
+          : `段 ${dashValue(check.segs)} · 镜头 ${dashValue(check.shots)} · 台词 ${dashValue(check.lines)}`
+      }</div>
+    </article>`;
+
+  const stageRows = (stageInfo.items || []).slice(0, 8);
+  const stageLines = stageRows.length
+    ? stageRows
+        .map(
+          (item) => `<div class="dash-row">
+            <span class="r-main"><b>${escapeHtml(item.label || item.key || "")}</b></span>
+            <span class="r-tag">${dashStatusLabel(item.status)}</span>
+          </div>`
+        )
+        .join("")
+    : `<div class="dash-empty">这个项目还没有工序记录。</div>`;
+
+  // 「最近动态」只放工序/系统事件。聊天问答（kind=chat）留在对话页，
+  // 搬到仪表盘上就是噪音——但全是聊天记录时仍然照常显示，不显示空板。
+  const events = model.activity || [];
+  const nonChat = events.filter((item) => item.kind !== "chat");
+  const activity = (nonChat.length >= 2 ? nonChat : events).slice(-6).reverse();
+  const activityHtml = activity.length
+    ? activity
+        .map((item) => {
+          const at = String(item.at || "");
+          const time = at.includes("T") ? at.split("T")[1].slice(0, 5) : at.slice(-5);
+          return `<div class="a-row"><span class="a-time">${escapeHtml(time)}</span><span>${escapeHtml(
+            String(item.text || "").slice(0, 80)
+          )}</span></div>`;
+        })
+        .join("")
+    : `<div class="dash-empty">还没有动态。</div>`;
+
+  $("dash-activity").innerHTML = `<div class="dash-panel dash-activity-block">
+      <h3>最近动态</h3>
+      <div class="dash-activity">${activityHtml}</div>
+    </div>`;
+
+  const teamMembers = Array.isArray(state.team?.members) ? state.team.members : [];
+  const teamHtml = teamMembers.length
+    ? teamMembers
+        .slice(0, 6)
+        .map(
+          (member) => `<div class="dash-row">
+            <span class="r-main"><b>${escapeHtml(member.display_name || "")}</b><small>${escapeHtml(
+              member.online ? "在线" : "离线"
+            )} · ${escapeHtml(member.role_label || "")}</small></span>
+          </div>`
+        )
+        .join("")
+    : `<div class="dash-empty">还没有成员。</div>`;
+
+  const others = (model.projects || [])
+    .filter((project) => project.id && project.id !== (state.run?.project_id || ""))
+    .slice(0, 4);
+  const othersHtml = others.length
+    ? others
+        .map(
+          (project) => `<div class="dash-row">
+            <span class="r-main"><b>${escapeHtml(project.short || project.name || "")}</b></span>
+            <span class="r-tag">${escapeHtml(
+              project.visibility === "private" ? "私密" : "团队"
+            )}</span>
+          </div>`
+        )
+        .join("")
+    : "";
+
+  $("dash-side").innerHTML = `
+    <div class="dash-panel">
+      <h3>项目成员</h3>
+      ${teamHtml}
+    </div>
+    <div class="dash-panel">
+      <h3>工序进度</h3>
+      <div class="dash-row"><span class="r-main"><b>${dashValue(stageInfo.done)} / ${dashValue(
+        stageInfo.total
+      )}</b><small>已完成 · 待确认 ${dashValue(stageInfo.needsConfirmation)} · 待开始 ${dashValue(
+        stageInfo.pending
+      )}</small></span></div>
+      ${stageLines}
+    </div>
+    ${othersHtml ? `<div class="dash-panel"><h3>其它剧目</h3>${othersHtml}</div>` : ""}`;
+}
+
+async function loadDashboard() {
+  if (!state.runId) {
+    renderDashboard(null);
+    return;
+  }
+  try {
+    const data = await apiJson(
+      `/api/dashboard?id=${encodeURIComponent(state.runId)}`
+    );
+    if (!data?.ok) throw new Error(data?.error || "仪表盘读取失败");
+    // 成员数由后端聚合；没给就用团队摘要兜底，仍然显示真实值
+    if (data.kpis && data.kpis.members_total == null) {
+      if (!Array.isArray(state.team?.members)) await loadTeam();
+      const members = Array.isArray(state.team?.members) ? state.team.members : [];
+      data.kpis = data.kpis || {};
+      data.kpis.members_total = members.length;
+      data.kpis.members_online = members.filter((m) => m.online).length;
+    }
+    if (!Array.isArray(data.projects)) {
+      try {
+        const projects = await apiJson("/api/projects");
+        data.projects = projects.items || [];
+      } catch {}
+    }
+    renderDashboard(dashNormalize(data));
+  } catch (error) {
+    const subtitle = $("dash-subtitle");
+    if (subtitle) subtitle.textContent = `仪表盘读取失败：${error.message}`;
+    $("dash-kpis").innerHTML = `<div class="dash-empty">读取失败，稍后重试。</div>`;
+    $("dash-cards").innerHTML = "";
+    $("dash-activity").innerHTML = "";
+    $("dash-side").innerHTML = "";
+  }
+}
+
+function setView(view, persist = true) {
+  const target = view === "workflow" ? "workflow" : "dashboard";
+  state.view = target;
+  const dash = $("dashboard-view");
+  const log = $("chat-log");
+  const tabDash = $("view-tab-dashboard");
+  const tabFlow = $("view-tab-workflow");
+  if (dash) dash.classList.toggle("hidden", target !== "dashboard");
+  if (log) log.classList.toggle("hidden", target === "dashboard");
+  if (tabDash) {
+    tabDash.classList.toggle("is-active", target === "dashboard");
+    tabDash.setAttribute("aria-selected", String(target === "dashboard"));
+  }
+  if (tabFlow) {
+    tabFlow.classList.toggle("is-active", target === "workflow");
+    tabFlow.setAttribute("aria-selected", String(target === "workflow"));
+  }
+  if (persist) {
+    try {
+      localStorage.setItem("workbench-view", target);
+    } catch {}
+  }
+  if (target === "dashboard") void loadDashboard();
+  else {
+    syncComposerOffset();
+    renderChat(false);
+  }
+}
+
 function renderAll(forceScroll = false) {
   renderRunSelect();
   renderHeader();
@@ -8321,6 +8627,7 @@ async function loadRun(runId) {
   updateSummaryFromRun();
   renderAll(true);
   if (state.viewer.open) loadViewerScope(state.viewer.scope);
+  if (state.view === "dashboard") void loadDashboard();
   void sendPresence();
 }
 
@@ -10947,6 +11254,26 @@ $("toggle-sidebar").addEventListener("click", () => {
 $("add-project").addEventListener("click", () => openUpload());
 $("composer-plus").addEventListener("click", () => openUpload());
 $("refresh-runs").addEventListener("click", () => loadRuns(state.runId));
+
+// 视图切换：仪表盘 / 工序。选择记在 localStorage，刷新后保持。
+for (const tab of document.querySelectorAll("[data-view]")) {
+  tab.addEventListener("click", () => {
+    const view = tab.dataset.view;
+    if (view === state.view) return;
+    setView(view);
+  });
+}
+
+$("dash-chips").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-dash-action]");
+  if (!button) return;
+  const action = button.dataset.dashAction;
+  if (action === "visibility") void toggleProjectVisibility();
+  else if (action === "invite") void openProjectInvite();
+  else if (action === "add") openUpload();
+  else if (action === "style") void openStyleModal();
+});
+
 $("theme-toggle").addEventListener("click", () => {
   applyTheme(
     document.documentElement.dataset.theme === "dark" ? "light" : "dark"
@@ -12291,6 +12618,8 @@ startQueuePump();
   const accountReady = await loadAccount();
   if (!accountReady) return;
   await loadWorkspaceData();
+  // 恢复上次的视图（默认仪表盘）。setView 里会按需拉 /api/dashboard。
+  setView(state.view, false);
   const params = new URLSearchParams(location.search);
   if (params.get("viewer") === "1") {
     await openViewer(params.get("scope") || "previz");

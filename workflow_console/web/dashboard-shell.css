@@ -1,0 +1,264 @@
+/* ===== 仪表盘：只负责「结构 / 布局 / rollup」，不放颜色和装饰 =====
+   视觉层（毛玻璃、渐变卡、圆角、明暗配色）在 dashboard.css，由 Gemini 追加。
+   这样两个人不会改到同一个文件；本文件先保证没有视觉层时也能正常用。 */
+
+.view-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  margin-left: 10px;
+  flex: 0 0 auto;
+  justify-self: start;
+}
+
+/* 顶栏在宽屏是 3 列 grid（工作台 / 剧名 / 操作）。视图切换跟「工作台」
+   放在同一格里，不新增列——加第 4 列会把剧名挤到标签下面
+   （1440 实测「工序」和剧名重叠 48px）。窄屏走 flex，天然不冲突。 */
+.top-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  justify-self: start;
+}
+
+.top-left .view-switch {
+  margin-left: 0;
+}
+
+.view-tab {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.view-tab.is-active {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* 仪表盘占满聊天区，输入条留在底部（指令在仪表盘上照常能用） */
+.dash {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dash-scroll {
+  /* 底部要给输入条留位置：它是绝对定位在 .chat 底部的，
+     不留白的话最后一屏内容会被它压住（实测 1440 下被盖住约 90px）。 */
+  padding: 22px clamp(16px, 2.6vw, 34px) calc(150px + env(safe-area-inset-bottom));
+}
+
+.dash-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 16px;
+  align-items: start;
+  max-width: 1320px;
+  margin: 0 auto;
+}
+
+.dash-main,
+.dash-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.dash-hello h1 {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.dash-hello p {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.dash-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.dash-chip {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.dash-chip[disabled] { opacity: 0.5; cursor: default; }
+
+.dash-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.dash-kpi {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 12px 14px;
+}
+
+.dash-kpi .k-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.dash-kpi .k-value {
+  margin-top: 6px;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-kpi .k-value small {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-left: 4px;
+}
+
+.dash-kpi .k-sub {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.dash-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.dash-card {
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 16px;
+  min-height: 132px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dash-card .c-title { font-size: 12px; font-weight: 600; }
+.dash-card .c-big {
+  font-size: 34px;
+  font-weight: 760;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.dash-card .c-big small { font-size: 12px; font-weight: 500; opacity: 0.8; margin-left: 4px; }
+.dash-card .c-foot { margin-top: auto; font-size: 11.5px; color: var(--muted); }
+.dash-card .c-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  overflow: hidden;
+}
+.dash-card .c-bar i {
+  display: block;
+  height: 100%;
+  background: var(--text);
+  border-radius: inherit;
+}
+
+.dash-panel {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 14px;
+}
+
+.dash-panel h3 {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dash-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.dash-row .r-main { min-width: 0; flex: 1; }
+.dash-row .r-main b { font-weight: 600; }
+.dash-row .r-main small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+.dash-row .r-tag {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+
+.dash-activity .a-row {
+  display: flex;
+  gap: 10px;
+  padding: 5px 0;
+  font-size: 12px;
+  color: var(--text);
+}
+.dash-activity .a-time {
+  flex: 0 0 44px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+}
+
+.dash-empty {
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  padding: 26px 18px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+@media (max-width: 1120px) {
+  .dash-grid { grid-template-columns: minmax(0, 1fr); }
+  .dash-side { order: 2; }
+}
+
+@media (max-width: 720px) {
+  .dash-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash-cards { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 430px) {
+  .dash-kpis { grid-template-columns: minmax(0, 1fr); }
+  .view-tab { padding: 5px 9px; }
+}
