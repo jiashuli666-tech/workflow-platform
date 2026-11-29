@@ -7929,6 +7929,16 @@ function handleSubtaskOpen(action) {
 // （「没做过」和「结果是零」在界面上是两回事，这条是 2026-11-29 定的）。
 const DASH_EMPTY = "—";
 
+// 仪表盘卡片上的图标：分镜板 / 质检勾。纯装饰，aria-hidden，不承担语义。
+const DASH_ICONS = {
+  board:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3.4"/><path d="M3 9.6h18"/><path d="M9.4 9.6v9.9"/></svg>',
+  check:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M8.2 12.3l2.7 2.7 4.9-5.4"/></svg>',
+  arrow:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16L16 8"/><path d="M9.4 8h6.6v6.6"/></svg>',
+};
+
 function dashValue(value, suffix = "") {
   if (value === null || value === undefined || value === "") return DASH_EMPTY;
   const num = Number(value);
@@ -8060,27 +8070,35 @@ function renderDashboard(model) {
     Number.isFinite(sbDone) && Number.isFinite(sbTotal) && sbTotal > 0
       ? Math.round((sbDone / sbTotal) * 100)
       : null;
+  const updatedLabel =
+    typeof model.updatedAt === "string" && model.updatedAt.includes("T")
+      ? `${model.updatedAt.slice(5, 10)} 更新`
+      : "";
   $("dash-cards").innerHTML = `
-    <article class="dash-card">
+    <article class="dash-card dash-card-green">
+      <span class="c-icon">${DASH_ICONS.board}</span>
+      <span class="c-more">${DASH_ICONS.arrow}</span>
       <div class="c-title">出分镜</div>
       <div class="c-big">${dashValue(sbDone)}<small>/ ${dashValue(sbTotal)} 集</small></div>
       <div class="c-bar"><i style="width:${sbPercent === null ? 0 : sbPercent}%"></i></div>
-      <div class="c-foot">${
+      <div class="c-foot"><span>${
         sbFailed === null || sbFailed === undefined
           ? "失败数：—"
           : sbFailed === 0
             ? "全部完成 · 0 集失败"
             : `${sbFailed} 集失败，需要重跑`
-      }</div>
+      }</span>${updatedLabel ? `<span>${updatedLabel}</span>` : ""}</div>
     </article>
-    <article class="dash-card">
+    <article class="dash-card dash-card-warm">
+      <span class="c-icon">${DASH_ICONS.check}</span>
+      <span class="c-more">${DASH_ICONS.arrow}</span>
       <div class="c-title">${check?.episode ? `第 ${escapeHtml(check.episode)} 集分镜质检` : "分镜质检"}</div>
       <div class="c-big">${check?.problems === null || check?.problems === undefined ? DASH_EMPTY : check.problems}<small>${check?.checked ? "处问题" : ""}</small></div>
-      <div class="c-foot">${
+      <div class="c-foot"><span>${
         !check?.checked
           ? "还没做过质检"
           : `段 ${dashValue(check.segs)} · 镜头 ${dashValue(check.shots)} · 台词 ${dashValue(check.lines)}`
-      }</div>
+      }</span>${updatedLabel ? `<span>${updatedLabel}</span>` : ""}</div>
     </article>`;
 
   const stageRows = (stageInfo.items || []).slice(0, 8);
@@ -8117,7 +8135,7 @@ function renderDashboard(model) {
           )}</span><span class="a-text">${escapeHtml(short)}</span></div>`;
         })
         .join("")
-    : `<div class="dash-empty">还没有动态。</div>`;
+    : `<div class="dash-empty">本轮还没有新的工序动态</div>`;
 
   $("dash-activity").innerHTML = `<div class="dash-panel dash-activity-block">
       <h3>最近动态</h3>
@@ -8125,14 +8143,20 @@ function renderDashboard(model) {
     </div>`;
 
   const teamMembers = Array.isArray(state.team?.members) ? state.team.members : [];
+  const avatarChar = (name) => {
+    const chars = Array.from(String(name || "?").trim());
+    return escapeHtml((chars[0] || "?").toUpperCase());
+  };
   const teamHtml = teamMembers.length
     ? teamMembers
         .slice(0, 6)
         .map(
-          (member) => `<div class="dash-row">
-            <span class="r-main"><b>${escapeHtml(member.display_name || "")}</b><small>${escapeHtml(
-              member.online ? "在线" : "离线"
-            )} · ${escapeHtml(member.role_label || "")}</small></span>
+          (member, idx) => `<div class="dash-person">
+            <span class="dash-avatar av-${idx % 4}" aria-hidden="true">${avatarChar(member.display_name)}</span>
+            <span class="p-main"><b>${escapeHtml(member.display_name || "")}</b><small>${escapeHtml(
+              member.role_label || ""
+            )}</small></span>
+            <span class="p-state${member.online ? " is-online" : ""}">${member.online ? "在线" : "离线"}</span>
           </div>`
         )
         .join("")
@@ -8154,10 +8178,21 @@ function renderDashboard(model) {
         .join("")
     : "";
 
+  const epLabel = model.episode ? `第 ${escapeHtml(model.episode)} 集` : "";
   $("dash-side").innerHTML = `
-    <div class="dash-panel">
-      <h3>项目成员</h3>
+    <div class="dash-panel dash-members">
+      <div class="p-head">
+        <h3>项目成员</h3>
+        <span class="p-count">${dashValue(model.membersOnline)} 人在线</span>
+      </div>
       ${teamHtml}
+      <button class="dash-invite" type="button" data-dash-action="invite">＋ 邀请成员进这部剧</button>
+      <div class="dash-minis">
+        <div class="dash-mini"><small>资产库</small><b>${dashValue(model.assetsTotal)}<i>项</i></b></div>
+        <div class="dash-mini"><small>${epLabel ? `${epLabel}分镜` : "本集分镜"}</small><b>${dashValue(
+          check?.segs
+        )}<i>段</i></b></div>
+      </div>
     </div>
     <div class="dash-panel">
       <h3>工序进度</h3>
@@ -8169,6 +8204,7 @@ function renderDashboard(model) {
       ${stageLines}
     </div>
     ${othersHtml ? `<div class="dash-panel"><h3>其它剧目</h3>${othersHtml}</div>` : ""}`;
+
 }
 
 async function loadDashboard() {
@@ -11296,7 +11332,9 @@ for (const tab of document.querySelectorAll("[data-view]")) {
   });
 }
 
-$("dash-chips").addEventListener("click", (event) => {
+// 委托挂在 #dashboard-view 上（不是 dash-chips）：侧栏那个
+// 「邀请成员进这部剧」大按钮也在仪表盘里，挂在 chips 上它就点不动。
+$("dashboard-view").addEventListener("click", (event) => {
   const button = event.target.closest("[data-dash-action]");
   if (!button) return;
   const action = button.dataset.dashAction;

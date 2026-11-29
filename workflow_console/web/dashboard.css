@@ -1,77 +1,77 @@
-/* ===== 仪表盘视觉层（Gemini 负责） =====
-   结构/布局在 dashboard-shell.css（ChatGPT），这里只放颜色、毛玻璃、
-   渐变卡、圆角、明暗配色这类视觉规则。
+/* ===== 仪表盘视觉层 =====
+   结构/布局在 dashboard-shell.css，这里只放颜色、毛玻璃、渐变卡、圆角、明暗配色。
    参考稿：logs/ui_redesign/preview/option_a_light.png / option_a_dark.png
 
-   取色纪律：一律引用 style.css 里真实存在的 token
-   （--color-* / --surface / --line / --text / --muted / --accent /
-     --ok / --warn / --bad / --glass-blur / --shadow-* / --radius-* / --space-*）。
-   参考稿里的「珊瑚橙」token 里没有，用 --bad 和 --warn 按 oklab 混出来，
-   不新增十六进制色值；明暗两套主题各自跟随现有 token 变化。
+   取色纪律：色相一律从 style.css 的 token 派生（--ok / --bad / --warn / --accent …
+   都是 color-mix 的基色），不新造色相；只有「渐变卡上的白字」和
+   「卡片图标的白色描边」是固定白，因为卡片底色本身不跟随主题。
 
-   渐变卡的前景色（--dash-on-gradient）是深墨色，不是白色。
-   参考稿用的是亮渐变配白字，但白字压在亮绿/亮橙上实测只有 1.68:1，
-   远低于 AA 的 4.5:1，38px 的大数字会整片发虚。
-   把文字反过来用深色，对比度直接到 9~13:1，同时保住参考稿的明亮观感。
-   这个深墨色是唯一硬编码的色值：它要同时压得住绿和橙两种色相，
-   且不能跟随主题变（--text 在暗色主题下是白的，压不住亮卡片）。
+   渐变浓度这一版是按参考稿重新调的：
+   上一版为了白字可读把整张卡洗淡了，颜色块变得像粉彩，离参考稿很远。
+   这一版保留浓郁的色块，把渐变两端往深处压，让白字在文字实际落点
+   （卡片上部 20%~45%）实测 ≥4.5:1，同时色块仍是明显的「绿」「橙」。
 
+   渐变卡的前景色是白色（--dash-on-gradient: #fff）。
    变量放在 :root 而不是 .dash 上：顶部视图切换 .view-switch 在 #dashboard-view
    外面，放进 .dash 里它就继承不到。 */
 
 :root {
-  --dash-on-gradient: #0b1a14;
-  --dash-on-gradient-soft: rgba(11, 26, 20, 0.74);
+  --dash-on-gradient: #ffffff;
+  --dash-on-gradient-soft: rgba(255, 255, 255, 0.84);
+  --dash-radius: 22px;
 
   /* 玻璃卡片：半透明表面 + 细描边 + 柔和阴影 */
-  --dash-card-bg: color-mix(in srgb, var(--surface) 78%, transparent);
-  --dash-card-bg-strong: color-mix(in srgb, var(--surface) 92%, transparent);
-  --dash-card-border: color-mix(in srgb, var(--line) 78%, transparent);
-  --dash-card-shadow: var(--shadow-sm);
+  --dash-card-bg: color-mix(in srgb, var(--surface) 76%, transparent);
+  --dash-card-bg-strong: color-mix(in srgb, var(--surface) 91%, transparent);
+  --dash-card-border: color-mix(in srgb, var(--line) 80%, transparent);
+  --dash-card-shadow: 0 12px 34px rgba(31, 39, 66, 0.09);
+  --dash-blur: saturate(150%) blur(22px);
 
-  /* 渐变卡：绿 = 出分镜进度，珊瑚橙 = 分镜质检。
-     方向照参考稿：左上更亮、右下回到原色，形成柔和的层次。
-     比例不是随手调的——文字落在卡片 24%~83% 的纵向区间，
-     在这几个位置上深墨字实测 8.2 ~ 12 : 1，远超 AA 4.5:1。 */
-  --dash-warm: color-mix(in oklab, var(--bad) 70%, var(--warn));
-  --dash-grad-green-from: color-mix(in oklab, var(--ok) 52%, #fff);
-  --dash-grad-green-to: var(--ok);
-  --dash-grad-warm-from: color-mix(in oklab, var(--dash-warm) 55%, #fff);
-  --dash-grad-warm-to: var(--dash-warm);
+  /* 两张渐变卡：绿 = 出分镜进度，暖橙 = 分镜质检。
+     亮端不是「加白变浅」，而是用 --ok / --bad 直接参与混合，
+     保证色块本身是浓郁的绿和橙，不是粉彩。
+     浓度卡在「白字 11.5px 仍 ≥4.5:1」这条线上：再亮一档，
+     卡片底部的说明文字就压不住了（46px 的大数字只要求 3:1，
+     但同一张卡上还有 11.5px 的小字）。 */
+  --dash-warm: color-mix(in oklab, var(--bad) 62%, var(--warn) 38%);
+  --dash-grad-green-from: color-mix(in oklab, var(--ok) 86%, #46c98b);
+  --dash-grad-green-to: color-mix(in oklab, var(--ok) 68%, #0d3a24);
+  --dash-grad-warm-from: color-mix(in oklab, var(--dash-warm) 66%, #ff9d7c);
+  --dash-grad-warm-to: color-mix(in oklab, var(--dash-warm) 82%, #a3301c);
 
   /* 整页柔光：蓝取 --accent，紫取 accent 与 danger 的混合（不引入新色相） */
-  --dash-glow-blue: color-mix(in oklab, var(--accent) 16%, transparent);
+  --dash-glow-blue: color-mix(in oklab, var(--accent) 20%, transparent);
   --dash-glow-violet: color-mix(
     in oklab,
-    color-mix(in oklab, var(--accent) 64%, var(--bad)) 13%,
+    color-mix(in oklab, var(--accent) 64%, var(--bad)) 15%,
     transparent
   );
 }
 
-/* 暗色：柔光降一档（纯黑底上会发灰），卡片更实一点避免透出背景图案 */
+/* 暗色：卡片更实一点避免透出背景图案；渐变卡整体再压一档，
+   深底上的亮色块否则会发飘。 */
 :root[data-theme="dark"] {
-  --dash-card-bg: color-mix(in srgb, var(--surface) 72%, transparent);
-  --dash-card-bg-strong: color-mix(in srgb, var(--surface) 88%, transparent);
-  --dash-card-border: color-mix(in srgb, var(--line) 90%, transparent);
-  --dash-card-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
-  --dash-glow-blue: color-mix(in oklab, var(--accent) 13%, transparent);
+  --dash-card-bg: color-mix(in srgb, var(--surface) 70%, transparent);
+  --dash-card-bg-strong: color-mix(in srgb, var(--surface) 86%, transparent);
+  --dash-card-border: color-mix(in srgb, var(--line) 92%, transparent);
+  --dash-card-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  --dash-glow-blue: color-mix(in oklab, var(--accent) 16%, transparent);
   --dash-glow-violet: color-mix(
     in oklab,
-    color-mix(in oklab, var(--accent) 60%, var(--bad)) 11%,
+    color-mix(in oklab, var(--accent) 60%, var(--bad)) 13%,
     transparent
   );
-  /* 暗色下卡片仍是亮色块（深底上的高亮数据卡），比浅色主题略收一档亮度 */
-  --dash-grad-green-from: color-mix(in oklab, var(--ok) 42%, #fff);
-  --dash-grad-green-to: color-mix(in oklab, var(--ok) 92%, #fff);
-  --dash-grad-warm-from: color-mix(in oklab, var(--dash-warm) 45%, #fff);
-  --dash-grad-warm-to: color-mix(in oklab, var(--dash-warm) 92%, #fff);
+  --dash-grad-green-from: color-mix(in oklab, var(--ok) 72%, #0d3a24);
+  --dash-grad-green-to: color-mix(in oklab, var(--ok) 48%, #0d3a24);
+  --dash-grad-warm-from: color-mix(in oklab, var(--dash-warm) 94%, #3d100c);
+  --dash-grad-warm-to: color-mix(in oklab, var(--dash-warm) 70%, #3d100c);
 }
 
 /* ---------- 整页：淡蓝紫柔光叠在应用底色上（参考稿「有光、但不花」） ---------- */
 .dash {
   background:
-    radial-gradient(920px 460px at 10% -10%, var(--dash-glow-blue), transparent 68%),
-    radial-gradient(780px 420px at 86% -16%, var(--dash-glow-violet), transparent 70%),
+    radial-gradient(960px 480px at 8% -12%, var(--dash-glow-blue), transparent 68%),
+    radial-gradient(820px 440px at 88% -18%, var(--dash-glow-violet), transparent 70%),
     var(--bg);
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--text) 22%, transparent) transparent;
@@ -88,11 +88,11 @@
   background-clip: padding-box;
 }
 
-/* ---------- 顶部视图切换：胶囊（照参考稿，用浅底而不是深色实底） ---------- */
+/* ---------- 顶部视图切换：胶囊，选中态用深色实底（照参考稿） ---------- */
 .view-switch {
   padding: 4px;
   border-radius: var(--radius-full);
-  background: var(--dash-card-bg);
+  background: var(--dash-card-bg-strong);
   border: 1px solid var(--line);
   box-shadow: var(--shadow-xs);
   gap: 2px;
@@ -100,7 +100,7 @@
 
 .view-tab {
   border-radius: var(--radius-full);
-  padding: 5px 14px;
+  padding: 5px 15px;
   font-size: 12px;
   letter-spacing: 0.01em;
   transition: background var(--duration-fast) var(--ease-standard),
@@ -112,30 +112,31 @@
 }
 
 .view-tab.is-active {
-  background: var(--surface);
-  color: var(--text);
+  background: var(--text);
+  color: var(--bg);
   font-weight: 600;
   box-shadow: var(--shadow-xs);
 }
 
 :root[data-theme="dark"] .view-tab.is-active {
-  background: color-mix(in srgb, var(--surface) 55%, var(--text) 15%);
+  background: var(--text);
+  color: var(--bg);
 }
 
 /* ---------- 顶部问候卡 ---------- */
 .dash-hello {
   background: var(--dash-card-bg-strong);
   border: 1px solid var(--dash-card-border);
-  border-radius: 18px;
+  border-radius: var(--dash-radius);
   box-shadow: var(--dash-card-shadow);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  padding: 20px 22px;
+  -webkit-backdrop-filter: var(--dash-blur);
+  backdrop-filter: var(--dash-blur);
+  padding: 22px 24px;
 }
 
 .dash-hello h1 {
-  font-size: 22px;
-  letter-spacing: -0.015em;
+  font-size: 24px;
+  letter-spacing: -0.018em;
 }
 
 .dash-hello p {
@@ -147,7 +148,7 @@
 /* 操作胶囊：第一颗（设为私密）是主操作，用实底强调 */
 .dash-chip {
   border-radius: var(--radius-full);
-  padding: 7px 14px;
+  padding: 7px 15px;
   font-size: 11.5px;
   background: var(--dash-card-bg-strong);
   border: 1px solid var(--line);
@@ -171,31 +172,31 @@
 
 /* ---------- KPI 三连卡 ---------- */
 .dash-kpi {
-  border-radius: 16px;
+  border-radius: 18px;
   border: 1px solid var(--dash-card-border);
   background: var(--dash-card-bg);
   box-shadow: var(--dash-card-shadow);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  padding: 14px 16px 15px;
+  -webkit-backdrop-filter: var(--dash-blur);
+  backdrop-filter: var(--dash-blur);
+  padding: 16px 18px 17px;
 }
 
 .dash-kpi .k-label {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--muted);
   letter-spacing: 0.02em;
 }
 
 .dash-kpi .k-value {
-  font-size: 30px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-size: 34px;
+  font-weight: 750;
+  letter-spacing: -0.025em;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
 }
 
 .dash-kpi .k-sub {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -203,12 +204,12 @@
 /* ---------- 两张渐变数据卡 ---------- */
 #dash-cards .dash-card {
   position: relative;
-  min-height: 184px;
-  padding: 14px 18px 16px;
+  min-height: 196px;
+  padding: 16px 20px 18px;
   border: 0;
-  border-radius: 18px;
+  border-radius: var(--dash-radius);
   color: var(--dash-on-gradient);
-  box-shadow: 0 10px 28px color-mix(in srgb, var(--bg) 55%, transparent);
+  box-shadow: 0 16px 36px color-mix(in srgb, var(--bg) 62%, transparent);
   overflow: hidden;
 }
 
@@ -216,65 +217,104 @@
 #dash-cards .dash-card::after {
   content: "";
   position: absolute;
-  top: -46px;
-  right: -34px;
-  width: 150px;
-  height: 150px;
+  top: -52px;
+  right: -38px;
+  width: 168px;
+  height: 168px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--dash-on-gradient) 16%, transparent);
+  background: radial-gradient(circle at 34% 34%,
+    color-mix(in srgb, var(--dash-on-gradient) 20%, transparent),
+    transparent 72%);
   pointer-events: none;
 }
 
-/* 左上角图标位：DOM 里没有图标元素，用几何块占位，不新增结构 */
-#dash-cards .dash-card::before {
-  content: "";
-  position: absolute;
-  top: 14px;
-  left: 18px;
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
+/* 左上角圆形图标位 */
+#dash-cards .dash-card .c-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--dash-on-gradient) 20%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dash-on-gradient) 38%, transparent);
+}
+
+#dash-cards .dash-card .c-icon svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: var(--dash-on-gradient);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 右上角圆形按钮位（参考稿那个圈） */
+#dash-cards .dash-card .c-more {
+  position: absolute;
+  top: 16px;
+  right: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--dash-on-gradient) 18%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dash-on-gradient) 34%, transparent);
-  pointer-events: none;
+}
+
+#dash-cards .dash-card .c-more svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: var(--dash-on-gradient);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 #dash-cards .dash-card:nth-child(1) {
-  background: linear-gradient(142deg, var(--dash-grad-green-from) 8%, var(--dash-grad-green-to) 96%);
+  background: linear-gradient(140deg, var(--dash-grad-green-from) 4%, var(--dash-grad-green-to) 92%);
 }
 
 #dash-cards .dash-card:nth-child(2) {
-  background: linear-gradient(142deg, var(--dash-grad-warm-from) 8%, var(--dash-grad-warm-to) 96%);
+  background: linear-gradient(140deg, var(--dash-grad-warm-from) 4%, var(--dash-grad-warm-to) 92%);
 }
 
 #dash-cards .dash-card .c-title {
   position: relative;
-  margin-top: 30px;
-  font-size: 12.5px;
+  margin-top: 12px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.01em;
 }
 
 #dash-cards .dash-card .c-big {
   position: relative;
-  font-size: 38px;
-  font-weight: 700;
+  font-size: 46px;
+  font-weight: 750;
   line-height: 1.02;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
 }
 
 #dash-cards .dash-card .c-big small {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
   color: var(--dash-on-gradient-soft);
-  margin-left: 4px;
+  margin-left: 5px;
 }
 
 #dash-cards .dash-card .c-bar {
   position: relative;
-  margin-top: 2px;
+  height: 3px;
+  margin-top: 10px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--dash-on-gradient) 28%, transparent);
 }
 
 #dash-cards .dash-card .c-bar i {
@@ -284,31 +324,222 @@
 
 #dash-cards .dash-card .c-foot {
   position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
   font-size: 11.5px;
   color: var(--dash-on-gradient-soft);
   font-variant-numeric: tabular-nums;
 }
 
+#dash-cards .dash-card .c-foot span:last-child {
+  white-space: nowrap;
+}
+
 /* ---------- 侧栏面板 / 最近动态 ---------- */
 .dash-panel {
-  border-radius: 16px;
+  border-radius: var(--dash-radius);
   border: 1px solid var(--dash-card-border);
   background: var(--dash-card-bg);
   box-shadow: var(--dash-card-shadow);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  padding: 15px 16px 16px;
+  -webkit-backdrop-filter: var(--dash-blur);
+  backdrop-filter: var(--dash-blur);
+  padding: 16px 18px 18px;
 }
 
 .dash-panel h3 {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--text);
 }
 
+/* 面板标题行：标题 + 右侧计数（参考稿「1人在线」贴右上） */
+.dash-panel .p-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dash-panel .p-head h3 {
+  margin: 0;
+}
+
+.dash-panel .p-count {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ---------- 项目成员：头像圈 + 名字/角色 + 在线胶囊 ---------- */
+.dash-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  min-width: 0;
+}
+
+.dash-person + .dash-person {
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.dash-avatar {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(140deg, #6aa4fb, #2563eb);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.26),
+              inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+}
+
+.dash-avatar.av-1 {
+  background: linear-gradient(140deg, #f7b267, #e07a1f);
+  box-shadow: 0 4px 12px rgba(224, 122, 31, 0.26),
+              inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+}
+
+.dash-avatar.av-2 {
+  background: linear-gradient(140deg, #6fd8a6, #199a62);
+  box-shadow: 0 4px 12px rgba(25, 154, 98, 0.26),
+              inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+}
+
+.dash-avatar.av-3 {
+  background: linear-gradient(140deg, #c9a5f7, #7c4dd4);
+  box-shadow: 0 4px 12px rgba(124, 77, 212, 0.26),
+              inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+}
+
+.dash-person .p-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dash-person .p-main b {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-person .p-main small {
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-person .p-state {
+  flex: 0 0 auto;
+  font-size: 10px;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  color: var(--muted);
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+
+.dash-person .p-state.is-online {
+  color: var(--ok);
+  border-color: color-mix(in oklab, var(--ok) 45%, transparent);
+  background: color-mix(in oklab, var(--ok) 12%, transparent);
+  font-weight: 600;
+}
+
+/* 邀请大按钮：参考稿那颗蓝色实底长条 */
+.dash-invite {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin-top: 14px;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: 14px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #fff;
+  cursor: pointer;
+  background: linear-gradient(180deg,
+    color-mix(in oklab, var(--accent) 88%, #fff) 0%,
+    var(--accent) 100%);
+  box-shadow: 0 10px 24px color-mix(in oklab, var(--accent) 34%, transparent);
+  transition: transform var(--duration-fast) var(--ease-standard),
+              box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.dash-invite:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 14px 28px color-mix(in oklab, var(--accent) 42%, transparent);
+}
+
+.dash-invite:active {
+  transform: translateY(0);
+}
+
+/* 两颗小数据卡（资产库 / 本集分镜段数） */
+.dash-minis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.dash-mini {
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
+  padding: 10px 12px 11px;
+  min-width: 0;
+}
+
+.dash-mini small {
+  display: block;
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-mini b {
+  display: block;
+  margin-top: 3px;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.dash-mini b i {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-left: 3px;
+}
+
+/* ---------- 工序行 / 其它剧目 ---------- */
 .dash-row {
-  padding: 7px 0;
+  padding: 8px 0;
   border-radius: 8px;
 }
 
@@ -329,7 +560,7 @@
 /* 状态标签：已完成给状态绿，其余保持中性（一眼扫出卡在哪一步） */
 .dash-row .r-tag {
   font-size: 10px;
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: var(--radius-full);
   color: var(--muted);
   border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
@@ -339,8 +570,8 @@
 
 .dash-activity .a-row {
   display: flex;
-  gap: 8px;
-  padding: 6px 0;
+  gap: 10px;
+  padding: 7px 0;
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--text);
@@ -351,7 +582,7 @@
 }
 
 .dash-activity .a-time {
-  flex: 0 0 42px;
+  flex: 0 0 44px;
   font-size: 11px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -366,7 +597,7 @@
 
 .dash-empty {
   border: 1px dashed color-mix(in srgb, var(--line) 90%, transparent);
-  border-radius: 12px;
+  border-radius: 14px;
   padding: 26px 18px;
   color: var(--muted);
   background: color-mix(in srgb, var(--surface) 40%, transparent);
@@ -412,23 +643,25 @@
 /* ---------- 窄屏 ---------- */
 @media (max-width: 1120px) {
   .dash-hello { padding: 18px; }
-  .dash-kpi .k-value { font-size: 27px; }
+  .dash-kpi .k-value { font-size: 29px; }
 }
 
 @media (max-width: 720px) {
-  #dash-cards .dash-card { min-height: 160px; }
-  #dash-cards .dash-card .c-big { font-size: 32px; }
-  .dash-hello h1 { font-size: 19px; }
+  #dash-cards .dash-card { min-height: 168px; }
+  #dash-cards .dash-card .c-big { font-size: 38px; }
+  .dash-hello h1 { font-size: 20px; }
 }
 
 @media (max-width: 430px) {
-  .dash-chip { font-size: 11px; padding: 6px 11px; }
-  .view-tab { padding: 5px 10px; font-size: 11.5px; }
-  #dash-cards .dash-card { padding: 12px 15px 14px; }
+  .dash-chip { font-size: 11px; padding: 6px 12px; }
+  .view-tab { padding: 5px 11px; font-size: 11.5px; }
+  #dash-cards .dash-card { padding: 14px 16px 15px; }
+  .dash-minis { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ---------- 动效偏好 ---------- */
 @media (prefers-reduced-motion: reduce) {
   .dash-chip,
+  .dash-invite,
   #dash-cards .dash-card .c-bar i { transition: none; }
 }
