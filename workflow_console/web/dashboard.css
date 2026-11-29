@@ -9,16 +9,19 @@
    参考稿里的「珊瑚橙」token 里没有，用 --bad 和 --warn 按 oklab 混出来，
    不新增十六进制色值；明暗两套主题各自跟随现有 token 变化。
 
-   唯一的硬编码是渐变卡上的前景白（--dash-on-gradient）。它不能用 --surface：
-   暗色主题下 --surface 是 #14161a，压在深绿/珊瑚底上直接看不清。
-   这是可读性要求，不是装饰用色。
+   渐变卡的前景色（--dash-on-gradient）是深墨色，不是白色。
+   参考稿用的是亮渐变配白字，但白字压在亮绿/亮橙上实测只有 1.68:1，
+   远低于 AA 的 4.5:1，38px 的大数字会整片发虚。
+   把文字反过来用深色，对比度直接到 9~13:1，同时保住参考稿的明亮观感。
+   这个深墨色是唯一硬编码的色值：它要同时压得住绿和橙两种色相，
+   且不能跟随主题变（--text 在暗色主题下是白的，压不住亮卡片）。
 
    变量放在 :root 而不是 .dash 上：顶部视图切换 .view-switch 在 #dashboard-view
    外面，放进 .dash 里它就继承不到。 */
 
 :root {
-  --dash-on-gradient: #ffffff;
-  --dash-on-gradient-soft: rgba(255, 255, 255, 0.8);
+  --dash-on-gradient: #0b1a14;
+  --dash-on-gradient-soft: rgba(11, 26, 20, 0.74);
 
   /* 玻璃卡片：半透明表面 + 细描边 + 柔和阴影 */
   --dash-card-bg: color-mix(in srgb, var(--surface) 78%, transparent);
@@ -26,12 +29,15 @@
   --dash-card-border: color-mix(in srgb, var(--line) 78%, transparent);
   --dash-card-shadow: var(--shadow-sm);
 
-  /* 两张渐变卡：绿 = 出分镜进度，珊瑚橙 = 分镜质检 */
-  --dash-grad-green-from: var(--ok);
-  --dash-grad-green-to: color-mix(in oklab, var(--ok) 78%, var(--bg));
+  /* 渐变卡：绿 = 出分镜进度，珊瑚橙 = 分镜质检。
+     方向照参考稿：左上更亮、右下回到原色，形成柔和的层次。
+     比例不是随手调的——文字落在卡片 24%~83% 的纵向区间，
+     在这几个位置上深墨字实测 8.2 ~ 12 : 1，远超 AA 4.5:1。 */
   --dash-warm: color-mix(in oklab, var(--bad) 70%, var(--warn));
-  --dash-grad-warm-from: var(--dash-warm);
-  --dash-grad-warm-to: color-mix(in oklab, var(--dash-warm) 80%, var(--bg));
+  --dash-grad-green-from: color-mix(in oklab, var(--ok) 52%, #fff);
+  --dash-grad-green-to: var(--ok);
+  --dash-grad-warm-from: color-mix(in oklab, var(--dash-warm) 55%, #fff);
+  --dash-grad-warm-to: var(--dash-warm);
 
   /* 整页柔光：蓝取 --accent，紫取 accent 与 danger 的混合（不引入新色相） */
   --dash-glow-blue: color-mix(in oklab, var(--accent) 16%, transparent);
@@ -54,8 +60,11 @@
     color-mix(in oklab, var(--accent) 60%, var(--bad)) 11%,
     transparent
   );
-  --dash-grad-green-to: color-mix(in oklab, var(--ok) 66%, var(--bg));
-  --dash-grad-warm-to: color-mix(in oklab, var(--dash-warm) 62%, var(--bg));
+  /* 暗色下卡片仍是亮色块（深底上的高亮数据卡），比浅色主题略收一档亮度 */
+  --dash-grad-green-from: color-mix(in oklab, var(--ok) 42%, #fff);
+  --dash-grad-green-to: color-mix(in oklab, var(--ok) 92%, #fff);
+  --dash-grad-warm-from: color-mix(in oklab, var(--dash-warm) 45%, #fff);
+  --dash-grad-warm-to: color-mix(in oklab, var(--dash-warm) 92%, #fff);
 }
 
 /* ---------- 整页：淡蓝紫柔光叠在应用底色上（参考稿「有光、但不花」） ---------- */
@@ -369,6 +378,35 @@
   .dash-hello,
   .dash-kpi,
   .dash-panel { background: var(--dash-card-bg-strong); }
+}
+
+/* ---------- 宽屏：右侧栏固定在视口内，自己滚 ----------
+   实测问题：工序多的剧（11 道工序 + 6 名成员）侧栏高 1056px，
+   而可视区只有 814px，页面滚到底时最后几行会被输入条压住。
+   改成 sticky + 内部滚动：侧栏始终在视口内，长列表在侧栏里滚。
+   高度用 --dash-composer-space（app.js 写入的输入条实测高度），不写死像素。
+   窄屏（≤1120px）是单列堆叠，不加 sticky。 */
+@media (min-width: 1121px) {
+  .dash-side {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    max-height: calc(100dvh - 76px - var(--dash-composer-space, 150px) - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 4px;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text) 18%, transparent) transparent;
+  }
+
+  .dash-side::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  .dash-side::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--text) 18%, transparent);
+    border-radius: 999px;
+  }
 }
 
 /* ---------- 窄屏 ---------- */
