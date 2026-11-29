@@ -11100,6 +11100,35 @@ def save_stage_content(
     return {"ok": True, "state": state}
 
 
+def _episode_label(value) -> str | None:
+    """质检记录里的集号统一成两位字符串（1 → "01"），跟分镜文件名口径一致。"""
+    if value is None or value == "":
+        return None
+    text = str(value).strip()
+    return text.zfill(2) if text.isdigit() else text
+
+
+def _dashboard_activity(events: list) -> list[dict]:
+    """首页「最近动态」只留展示用得上的字段。
+
+    原始 event 里带 stdout、嵌套的用户对象（含账号名）等，首页一行字用不到，
+    一次 8 条会把响应撑大，也把别处的数据顺手送到前端。
+    """
+    rows = []
+    for event in events[-8:]:
+        if not isinstance(event, dict):
+            continue
+        rows.append(
+            {
+                "at": event.get("at") or "",
+                "text": event.get("text") or "",
+                "stage": event.get("stage"),
+                "kind": event.get("kind") or "",
+            }
+        )
+    return rows
+
+
 def dashboard(run_id: str) -> dict:
     """仪表盘首页要的全部数字，一次请求给全。
 
@@ -11129,18 +11158,27 @@ def dashboard(run_id: str) -> dict:
         match = re.search(pattern, text)
         return int(match.group(1)) if match else None
 
+    # 工序行：只列这一部剧真实存在的工序（stages ∪ manual_stages），
+    # 同一个 key 两边都有时以 manual 为准 —— 生资产就是这种：stages 里还是
+    # needs_confirmation，手工阶段里已经 done，界面上要看人工确认后的状态。
+    order = list(ROLLBACK_STAGE_ORDER)
+    for source in (stages, manual):
+        for key in source:
+            if key not in order:
+                order.append(key)
     stage_rows = []
-    seen: set[str] = set()
-    for key, label in STAGE_LABELS.items():
-        item = stages.get(key) or {}
-        seen.add(key)
-        stage_rows.append(
-            {"key": key, "label": label, "status": item.get("status") or "pending"}
-        )
-    for key, label in MANUAL_STAGE_LABELS.items():
-        item = manual.get(key) or {}
-        if not item or key in seen:
+    for key in order:
+        in_stages = key in stages
+        in_manual = key in manual
+        if not (in_stages or in_manual):
             continue
+        item = (manual.get(key) or {}) if in_manual else (stages.get(key) or {})
+        label = (
+            STAGE_LABELS.get(key)
+            or MANUAL_STAGE_LABELS.get(key)
+            or ROLLBACK_STAGE_LABELS.get(key)
+            or key
+        )
         stage_rows.append(
             {"key": key, "label": label, "status": item.get("status") or "pending"}
         )
@@ -11176,16 +11214,23 @@ def dashboard(run_id: str) -> dict:
         if sb
         else None,
         "storyboard_check": {
-            "episode": check.get("episode"),
+            "episode": _episode_label(check.get("episode")),
             "segments": number(r"段数\s*(\d+)", check_stdout),
             "shots": number(r"镜头\s*(\d+)", check_stdout),
             "lines": number(r"台词\s*(\d+)", check_stdout),
-            "issues": 0 if "问题: 无" in check_stdout else None,
+            # 质检脚本干净时打「问题: 无」，有问题时打「问题 12 条：」。
+            # 后者以前被当成「解析不出来」返回 None，界面会显示「—」——
+            # 有 12 处问题却像是没数据，比显示 0 更糟。
+            "issues": (
+                0
+                if "问题: 无" in check_stdout
+                else number(r"问题\s*[:：]?\s*(\d+)\s*条", check_stdout)
+            ),
         }
         if check
         else None,
         "stages": stage_rows,
-        "activity": list(state.get("events") or [])[-8:],
+        "activity": _dashboard_activity(state.get("events") or []),
     }
 
 

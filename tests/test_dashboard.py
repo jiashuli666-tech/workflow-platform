@@ -106,6 +106,66 @@ class DashboardTest(unittest.TestCase):
         keys = [row["key"] for row in data["stages"]]
         self.assertEqual(len(keys), len(set(keys)), f"出现重复工序行：{keys}")
 
+    def test_stage_only_in_stages_is_not_dropped(self) -> None:
+        """生资产这个 key 不在 STAGE_LABELS 里，只出现在 stages 时会被漏掉。
+
+        2026-11-29 实跑发现的：七零S2 / 端到端测试剧的 manual_stages 是空的，
+        staging 里的 asset_gen 整行消失，工序总数少数一个。这里用「只填 stages」
+        的 state 把这条钉住。
+        """
+        state = dict(self.state)
+        state["stages"] = dict(self.state["stages"])
+        state["stages"]["asset_gen"] = {"status": "needs_confirmation"}
+        state["manual_stages"] = {}
+        data = self.run_dashboard(state)
+        rows = {row["key"]: row for row in data["stages"]}
+        self.assertIn("asset_gen", rows, f"stages 里的 asset_gen 被漏掉了：{list(rows)}")
+        self.assertEqual(rows["asset_gen"]["status"], "needs_confirmation")
+        self.assertEqual(rows["asset_gen"]["label"], "生资产")
+
+    def test_manual_status_wins_over_stages(self) -> None:
+        """同一个 key 两边都有时以 manual 为准（人工确认后的状态更真实）。"""
+        state = dict(self.state)
+        state["stages"] = dict(self.state["stages"])
+        state["stages"]["asset_gen"] = {"status": "needs_confirmation"}
+        state["manual_stages"] = {"asset_gen": {"status": "done"}}
+        data = self.run_dashboard(state)
+        rows = {row["key"]: row for row in data["stages"]}
+        self.assertEqual(rows["asset_gen"]["status"], "done")
+        self.assertEqual([r["key"] for r in data["stages"]].count("asset_gen"), 1)
+
+    def test_problem_count_is_parsed_not_hidden(self) -> None:
+        """质检有问题时脚本打「问题 12 条：」，不能当成「没数据」返回 None。"""
+        state = dict(self.state)
+        state["stages"] = dict(self.state["stages"])
+        state["stages"]["storyboard_check"] = {
+            "status": "done",
+            "result": {
+                "episode": 3,
+                "stdout": "段数 9 ｜ 镜头 40 ｜ 台词 18 句\n问题 12 条：\n- 第3集第2段 缺资产\n",
+            },
+        }
+        data = self.run_dashboard(state)
+        self.assertEqual(data["storyboard_check"]["issues"], 12)
+        self.assertEqual(data["storyboard_check"]["episode"], "03")
+
+    def test_activity_is_trimmed(self) -> None:
+        """首页只用得到一句话，别把 stdout 和用户对象整条塞给前端。"""
+        state = dict(self.state)
+        state["events"] = [
+            {
+                "at": "2026-11-28T10:00:00+08:00",
+                "text": "完成第 01 集分镜质检",
+                "stage": "storyboard_check",
+                "kind": "stage",
+                "data": {"stdout": "x" * 5000},
+                "actor": {"id": "usr_1", "username": "someone"},
+            }
+        ]
+        data = self.run_dashboard(state)
+        self.assertEqual(len(data["activity"]), 1)
+        self.assertEqual(set(data["activity"][0]), {"at", "text", "stage", "kind"})
+
     def test_unknown_run_reports_error(self) -> None:
         with mock.patch.object(pipeline, "_load", lambda rid: None):
             data = pipeline.dashboard("nope")
