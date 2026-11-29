@@ -8228,6 +8228,18 @@ function setView(view, persist = true) {
   }
 }
 
+function dashboardSignature() {
+  const run = state.run;
+  if (!run) return "";
+  const stages = run.stages || {};
+  const manual = run.manual_stages || {};
+  const keys = Object.keys(stages).sort().concat(Object.keys(manual).sort());
+  const parts = keys.map(
+    (key) => `${key}:${(stages[key] || {}).status || (manual[key] || {}).status || ""}`
+  );
+  return `${run.updated_at || ""}|${run.selected_episode || ""}|${parts.join(",")}`;
+}
+
 function renderAll(forceScroll = false) {
   renderRunSelect();
   renderHeader();
@@ -8242,6 +8254,13 @@ function renderAll(forceScroll = false) {
   if (!$("agent-popover").classList.contains("hidden")) renderAgentPopover();
   if (!$("agent-modal").classList.contains("hidden")) renderAgentView();
   state.lastRenderSignature = renderSignature();
+  // 仪表盘开着时，换剧 / 工序状态一变就同步一次数字。
+  // 用「上次渲染时记住的签名」比对，所以换剧后的第一次 renderAll 也会命中。
+  const dashSig = dashboardSignature();
+  if (state.view === "dashboard" && dashSig !== state.lastDashSignature) {
+    state.lastDashSignature = dashSig;
+    void loadDashboard();
+  }
 }
 
 // 「下一步」卡片是 sticky 的，底边要刚好落在输入框上方。
@@ -8627,7 +8646,6 @@ async function loadRun(runId) {
   updateSummaryFromRun();
   renderAll(true);
   if (state.viewer.open) loadViewerScope(state.viewer.scope);
-  if (state.view === "dashboard") void loadDashboard();
   void sendPresence();
 }
 
@@ -12617,9 +12635,10 @@ startQueuePump();
   }
   const accountReady = await loadAccount();
   if (!accountReady) return;
-  await loadWorkspaceData();
-  // 恢复上次的视图（默认仪表盘）。setView 里会按需拉 /api/dashboard。
+  // 先恢复视图（默认仪表盘），再load 数据：这样 loadRun 后的 renderAll
+  // 会按签名变化拉一次仪表盘，不会在启动时重复请求两遍。
   setView(state.view, false);
+  await loadWorkspaceData();
   const params = new URLSearchParams(location.search);
   if (params.get("viewer") === "1") {
     await openViewer(params.get("scope") || "previz");
