@@ -8095,11 +8095,14 @@ function renderDashboard(model) {
         .join("")
     : `<div class="dash-empty">这个项目还没有工序记录。</div>`;
 
-  // 「最近动态」只放工序/系统事件。聊天问答（kind=chat）留在对话页，
-  // 搬到仪表盘上就是噪音——但全是聊天记录时仍然照常显示，不显示空板。
-  const events = model.activity || [];
-  const nonChat = events.filter((item) => item.kind !== "chat");
-  const activity = (nonChat.length >= 2 ? nonChat : events).slice(-6).reverse();
+  // 「最近动态」只放工序 / 系统 / 人工确认事件；聊天问答留在对话页。
+  // 上一版的兜底（非聊天不足 2 条就整批回退）会把 ping/pong 放上首页，
+  // 已去掉：宁可这块少几条，也不当聊天记录墙。
+  const chatKinds = new Set(["chat", ""]);
+  const activity = (model.activity || [])
+    .filter((item) => !chatKinds.has(String(item.kind ?? "").trim()))
+    .slice(-6)
+    .reverse();
   const activityHtml = activity.length
     ? activity
         .map((item) => {
