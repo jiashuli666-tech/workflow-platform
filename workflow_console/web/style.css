@@ -779,6 +779,7 @@ body {
   overflow: hidden;
   color: var(--text);
   font-weight: 600;
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -789,7 +790,7 @@ body {
   border-radius: 999px;
   background: color-mix(in srgb, var(--ok) 10%, transparent);
   color: var(--ok);
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .env-check-item.bad .env-check-state {
