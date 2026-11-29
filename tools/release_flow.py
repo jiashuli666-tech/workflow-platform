@@ -298,6 +298,27 @@ def step_fresh_install() -> bool:
     return True
 
 
+def step_real_install() -> bool:
+    """6b 用安装包里那份嵌入式 Python 验一次真实安装布局。
+
+    v1.0.5 发给同事后才发现「所有人都装不上」：安装器引用未定义变量、
+    装进去的 Python 缺 Pillow。当时上面第 6 步是绿的 —— 因为它用的是
+    开发机上完整的 Python，不是包里那份嵌入版。
+
+    这一步只用包里解压出来的 python.exe 启动，缺库、._pth 路径不对都会立刻红。
+    """
+    step("6b 真实安装布局（用包里那份嵌入式 Python 启动）")
+    rc = subprocess.run(
+        [sys.executable, str(TOOLS / "check_real_install.py")],
+        cwd=str(ROOT),
+    ).returncode
+    if rc != 0:
+        bad("包里那份 Python 起不来 —— 同事装上就是双击没反应")
+        return False
+    ok()
+    return True
+
+
 def step_build() -> bool:
     step("5 打包 EXE + 安装器")
     import release_check
@@ -461,6 +482,8 @@ def _run(args, started: float) -> int:
         if not step_build():
             return 1
         if not args.no_fresh and not step_fresh_install():
+            return 1
+        if not args.no_fresh and not step_real_install():
             return 1
         if args.no_gui:
             print("\n    已跳过界面验证（--no-gui）")
