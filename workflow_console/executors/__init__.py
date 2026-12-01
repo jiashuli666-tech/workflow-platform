@@ -60,6 +60,11 @@ from . import bgm as _bgm  # noqa: E402,F401
 from . import delivery_pack as _delivery_pack  # noqa: E402,F401
 from . import release as _release  # noqa: E402,F401
 from . import video_split as _video_split  # noqa: E402,F401
+from . import import_storyboard as _import_storyboard  # noqa: E402,F401
+from . import import_assets as _import_assets  # noqa: E402,F401
+from . import voice as _voice  # noqa: E402,F401
+from . import output_check as _output_check  # noqa: E402,F401
+from . import highlight as _highlight  # noqa: E402,F401
 
 __all__ = [
     "register", "has", "stages", "run", "RunContext",

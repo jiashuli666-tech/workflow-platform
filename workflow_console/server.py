@@ -2286,28 +2286,41 @@ class Handler(SimpleHTTPRequestHandler):
                 # 白名单：只有这些键会转给执行器，其余一律丢掉。
                 # 注意 output 不在里面 —— 那是「往任意路径写文件」，
                 # 不能由界面直接触发；要落盘请走执行器自己的默认位置。
-                options = {
-                    key: payload[key]
-                    for key in (
-                        "srt", "action", "draft", "drafts", "plan", "grep",
-                        "max_chars", "reset", "only", "apply", "in_place",
-                        "target", "min", "max", "hard_max",
+                allowed = (
+                    "srt", "action", "draft", "drafts", "plan", "grep",
+                    "max_chars", "reset", "only", "apply", "in_place",
+                    "target", "min", "max", "hard_max",
+                    # 高光剪辑：集数范围与单条时长。少了这两个，
+                    # 界面选的集会被静默丢掉、执行器按默认值剪完还报成功。
+                    "episodes", "duration",
+                )
+                options = {key: payload[key] for key in allowed if key in payload}
+                # 白名单外的键不再静默消失：今天已经踩过三次同一形状
+                # （apply 被吞、高光参数被吞、还有一次在别处），
+                # 一律回显 + 落日志，让「点了成功但没生效」第一次就看得见。
+                ignored = sorted(
+                    key
+                    for key in payload
+                    if key not in allowed and key not in {"id", "stage"}
+                )
+                if ignored:
+                    logger.warning(
+                        "执行器参数被忽略：%s（stage=%s）", ignored, payload.get("stage")
                     )
-                    if key in payload
-                }
                 # apply / in_place 会复制或改写剪映草稿，不可逆。
                 # 字符串 "false" 在 Python 里是真值，必须在入口归一化，
                 # 否则界面上关掉的开关也会触发写盘。
                 for flag in ("apply", "in_place"):
                     if flag in options:
                         options[flag] = as_bool(options[flag])
-                self.send_json(
-                    pipeline.run_manual_stage(
-                        payload.get("id", ""),
-                        payload.get("stage", ""),
-                        **options,
-                    )
+                result = pipeline.run_manual_stage(
+                    payload.get("id", ""),
+                    payload.get("stage", ""),
+                    **options,
                 )
+                if ignored:
+                    result["ignored_keys"] = ignored
+                self.send_json(result)
             except Exception as exc:
                 logger.exception("pipeline manual executor failed")
                 self.send_json({"ok": False, "error": str(exc)}, 500)
