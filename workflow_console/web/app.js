@@ -13263,6 +13263,44 @@ iosSelectObserver.observe(document.body, {
 restorePrefs();
 applyResponsiveDefaults();
 startQueuePump();
+
+// ===== 版本提示：静态文件更新后提醒刷新（不强制、不打断正在做的工序）=====
+// 为什么不看 build.commit：前端静态文件改了不需要重启服务，commit 不会变；
+// 服务端 index.html 里的 app.js?v= 是按文件 mtime 现算的，拿它跟当前
+// 页面实际加载的版本比，静态文件一变就能发现。
+function loadedAppVersion() {
+  const script = [...document.scripts].find((item) =>
+    /(^|\/)app\.js(\?|$)/.test(item.src)
+  );
+  if (!script) return "";
+  try {
+    return new URL(script.src, location.href).searchParams.get("v") || "";
+  } catch {
+    return "";
+  }
+}
+
+async function checkAppVersion() {
+  const mine = loadedAppVersion();
+  if (!mine) return;
+  try {
+    const response = await fetch("/index.html", { cache: "no-store" });
+    if (!response.ok) return;
+    const html = await response.text();
+    const match = html.match(/app\.js\?v=([^"']+)/);
+    if (match && match[1] !== mine) {
+      $("version-banner")?.classList.remove("hidden");
+    }
+  } catch {}
+}
+
+$("version-banner-action")?.addEventListener("click", () => location.reload());
+window.setInterval(checkAppVersion, 5 * 60 * 1000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") void checkAppVersion();
+});
+void checkAppVersion();
+
 (async () => {
   const earlyParams = new URLSearchParams(location.search);
   if (earlyParams.get("theme")) {
