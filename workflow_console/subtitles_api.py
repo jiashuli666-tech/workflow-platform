@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -53,6 +54,9 @@ _RECONCILE_SUBDIRS = ("07_数据表格",)
 _DELIVER_TOP = "04_成片"
 
 _ENV_ROOTS = "WORKFLOW_SUBTITLE_ROOTS"
+
+# 「剧名 → 寒霜项目号」的唯一证据来源：每部剧一节，节里写「根项目 **421**」
+_PROJECT_DOCS = ("_总控/剧目状态台账.md",)
 
 # 项目卡文件路径单独留一个模块级变量：测试要能把它指到临时文件，
 # 只改 config.PROJECTS_FILE 的话守卫会当成「无效重定向」——
@@ -199,44 +203,192 @@ def _reconciles_in(root: Path, drama: str) -> list[Path]:
     return _prefer_drama(files, drama)
 
 
-def find_pair(drama: str = "") -> dict:
-    """台账 + 对账成对取。
+def _ledger_project_id(path: Path) -> int | None:
+    """台账 JSON 里的 `project_id`（寒霜/WorkBuddy 的项目号）。"""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except Exception:
+        return None
+    if isinstance(data, dict):
+        try:
+            return int(data.get("project_id"))
+        except (TypeError, ValueError):
+            return None
+    return None
 
-    为什么成对：台账（`去字幕_421_任务台账.json`）和对账（`421_去字幕_对账.csv`）
-    都按项目号命名，搜到哪个算哪个的话，A 剧的台账配 B 剧的对账会**静默算出**
-    一个看着像真的结论。所以先找「同一个根目录下两样都有」的，取那个根里的；
-    真的没有同根组合时才跨根拼，并把 `mixed_roots` 标出来让人自己判断。
+
+def _csv_project_id(path: Path) -> int | None:
+    """对账表按 `<项目号>_去字幕_对账_*.csv` 命名，取开头的号。"""
+    match = re.match(r"^(\d{2,7})_", Path(path).name)
+    return int(match.group(1)) if match else None
+
+
+def _sections(text: str) -> list[tuple[str, str]]:
+    """按 markdown 标题切段，返回 [(标题, 正文)]。"""
+    out: list[tuple[str, str]] = []
+    title = ""
+    body: list[str] = []
+    for line in text.splitlines():
+        if line.startswith("#"):
+            if title or body:
+                out.append((title, "\n".join(body)))
+            title = line.lstrip("#").strip()
+            body = []
+        else:
+            body.append(line)
+    if title or body:
+        out.append((title, "\n".join(body)))
+    return out
+
+
+def drama_project_numbers(drama: str) -> set[int]:
+    """这部剧在寒霜里的项目号。
+
+    台账/对账的文件名按项目号命名（`去字幕_421_任务台账.json`），台账 JSON 里
+    也只有 `project_id`，没有剧名——不建立「剧名 → 项目号」的证据，
+    「任何剧名都返回 421 那份」就必然发生。证据来源是本机既有的
+    `_总控/剧目状态台账.md`：每部剧一节，节里那行写「根项目 **421**」。
+    """
+    if not drama:
+        return set()
+    numbers: set[int] = set()
+    for root in data_roots():
+        for rel in _PROJECT_DOCS:
+            path = root / rel
+            if not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8-sig")
+            except Exception:
+                continue
+            for title, body in _sections(text):
+                if drama not in title:
+                    continue
+                for line in body.splitlines():
+                    # 只认表格里那行「| 根项目 | **421**（420/422 为子段…） |」。
+                    # 同一节里还有「第一季为 384」这类叙述，宽匹配会把 384 也算进来，
+                    # 那样就可能拿错剧的台账。
+                    cell = re.match(r"\|\s*根项目\s*\|(.+)$", line.strip())
+                    if not cell:
+                        continue
+                    found = re.search(r"\*\*(\d{2,7})\*\*", cell.group(1))
+                    if not found:
+                        found = re.search(r"(\d{2,7})", cell.group(1))
+                    if found:
+                        numbers.add(int(found.group(1)))
+    return numbers
+
+
+def find_pair(drama: str = "") -> dict:
+    """按「剧名 → 项目号」精确配对台账和对账，配不上就是配不上。
+
+    为什么必须校验归属：台账名带的是项目号，搜到哪个算哪个的话，
+    任何剧名都会拿到同一份 481 条台账并 `ok:true`——那不是「找不到」，
+    是**拿别的剧的数据冒充**，比报错严重得多。
+
+    顺序：
+    1. 查这部剧的项目号（`_总控/剧目状态台账.md`），按号找台账 + 同名对账；
+       优先同一个根里两样都有的组合
+    2. 台账文件名里直接带剧名的（人工命名）也认
+    3. 都没有 → matched=False，把搜到的候选原样交回去
+
+    对账跟台账**认同一个项目号**，两样可能天生在不同根（实测对账在 07_数据表格、
+    台账在 _备份），所以跨根不是错误；只有两边项目号对不上才是错误。
     """
     roots = data_roots()
     candidates: dict[str, list[str]] = {"ledger": [], "csv": []}
+    per_root: list[tuple[Path, list[Path], list[Path]]] = []
     for root in roots:
         ledgers = _ledgers_in(root, drama)
         csvs = _reconciles_in(root, drama)
         candidates["ledger"].extend(str(p) for p in ledgers)
         candidates["csv"].extend(str(p) for p in csvs)
-        if ledgers and csvs:
+        per_root.append((root, ledgers, csvs))
+
+    numbers = drama_project_numbers(drama)
+    matched_by = ""
+    project: int | None = None
+
+    # 1) 同根 + 同项目号，最稳
+    if numbers:
+        for root, ledgers, csvs in per_root:
+            for ledger in ledgers:
+                pid = _ledger_project_id(ledger)
+                if pid not in numbers:
+                    continue
+                for csv_file in csvs:
+                    if _csv_project_id(csv_file) == pid:
+                        return {
+                            "ledger": ledger,
+                            "csv": csv_file,
+                            "mixed_roots": False,
+                            "root": root,
+                            "project": pid,
+                            "matched": True,
+                            "matched_by": "project_id",
+                            "candidates": candidates,
+                        }
+
+    # 2) 台账文件名直接带剧名（人工命名的那种）
+    if drama:
+        for root, ledgers, csvs in per_root:
+            named = [p for p in ledgers if drama in p.name]
+            if not named:
+                continue
+            ledger = named[0]
+            project = _ledger_project_id(ledger)
+            same = [p for p in csvs if project and _csv_project_id(p) == project] or csvs
             return {
-                "ledger": ledgers[0],
-                "csv": csvs[0],
+                "ledger": ledger,
+                "csv": same[0] if same else None,
                 "mixed_roots": False,
                 "root": root,
+                "project": project,
+                "matched": True,
+                "matched_by": "filename",
                 "candidates": candidates,
             }
 
-    # 没有同根的：各取最新一个，跨根时明说
-    all_ledgers = [p for root in roots for p in _ledgers_in(root, drama)]
-    all_csvs = [p for root in roots for p in _reconciles_in(root, drama)]
-    ledger = _newest(all_ledgers)[0] if all_ledgers else None
-    csv_file = _newest(all_csvs)[0] if all_csvs else None
+    # 3) 有项目号、但只有台账没有对账（或对账在别的根，只要同项目号就认）
+    if numbers:
+        for root, ledgers, _csvs in per_root:
+            for ledger in ledgers:
+                pid = _ledger_project_id(ledger)
+                if pid not in numbers:
+                    continue
+                all_csvs = [p for _r, _l, cs in per_root for p in cs]
+                same = [p for p in all_csvs if _csv_project_id(p) == pid]
+                if same:
+                    return {
+                        "ledger": ledger,
+                        "csv": same[0],
+                        "mixed_roots": _owner_root(ledger, roots) != _owner_root(same[0], roots),
+                        "root": root,
+                        "project": pid,
+                        "matched": True,
+                        "matched_by": "project_id_cross_root",
+                        "candidates": candidates,
+                    }
+                return {
+                    "ledger": ledger,
+                    "csv": None,
+                    "mixed_roots": False,
+                    "root": root,
+                    "project": pid,
+                    "matched": True,
+                    "matched_by": "project_id_ledger_only",
+                    "candidates": candidates,
+                }
 
-    mixed = False
-    if ledger and csv_file:
-        mixed = _owner_root(ledger, roots) != _owner_root(csv_file, roots)
     return {
-        "ledger": ledger,
-        "csv": csv_file,
-        "mixed_roots": mixed,
+        "ledger": None,
+        "csv": None,
+        "mixed_roots": False,
         "root": None,
+        "project": None,
+        "matched": False,
+        "matched_by": matched_by,
+        "numbers": sorted(numbers),
         "candidates": candidates,
     }
 
@@ -355,7 +507,34 @@ def find_video(drama: str, idx: int) -> Path | None:
 def summary(project: str, ledger_path: str = "", csv_path: str = "") -> dict:
     drama, _state = resolve_drama(project)
     roots = data_roots()
+
+    if not drama:
+        return {
+            "ok": False,
+            "error": "请指定剧名（project=）。台账按项目号命名，不给剧名就无法判断该读哪一份。",
+            "candidates": {"ledger": [], "csv": []},
+        }
+
     pair = find_pair(drama)
+
+    explicit = bool(ledger_path or csv_path)
+    if not explicit and not pair["matched"]:
+        # 关键：配不上就失败，绝不回退到「全盘搜到的那一份」。
+        # 回退会让每部剧都显示同一份 481 条——不是找不到，是拿别的剧冒充。
+        looked = "、".join(str(r) for r in roots)
+        hint = (
+            f"没找到这部剧的去字幕台账：{drama}。"
+            "台账按项目号命名，需要先在 `_总控/剧目状态台账.md` 里写明「根项目 **项目号**」。"
+            f"已搜索：{looked}"
+        )
+        if pair["candidates"]["ledger"] or pair["candidates"]["csv"]:
+            hint += "。找到的候选都在 candidates 里，确认归属后可用 ledger=/csv= 显式指定"
+        return {
+            "ok": False,
+            "drama": drama,
+            "error": hint,
+            "candidates": pair["candidates"],
+        }
 
     if ledger_path:
         path = Path(ledger_path)
@@ -387,7 +566,7 @@ def summary(project: str, ledger_path: str = "", csv_path: str = "") -> dict:
     data = subtitle_tools.summarize(ledger, reconcile)
 
     # 显式传了路径就是「我知道自己在配什么」，不再报跨根
-    mixed = bool(pair["mixed_roots"]) and not (ledger_path or csv_path)
+    mixed = bool(pair["mixed_roots"]) and not explicit
 
     return {
         **data,
@@ -400,6 +579,9 @@ def summary(project: str, ledger_path: str = "", csv_path: str = "") -> dict:
             "root": str(pair["root"]) if pair.get("root") else "",
             # 台账和对账来自两棵不同的树：数字可能对不上，前端要显式提醒
             "mixed_roots": mixed,
+            # 归属是怎么认下来的：project_id / filename / 显式指定
+            "matched_by": "explicit" if explicit else pair.get("matched_by", ""),
+            "project_id": pair.get("project"),
         },
         # 多个候选全部返回：搜错文件时一眼能看出来，不用去翻目录
         "candidates": pair["candidates"],

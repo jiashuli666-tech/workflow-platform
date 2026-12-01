@@ -72,15 +72,35 @@ class Base(unittest.TestCase):
         # 「什么都没找到」那条就永远绿不了（第一版就是这么假绿的）。
         self.play = Path(tempfile.mkdtemp(dir=_TMP.name, prefix="case_"))
         self.root = self.play / "漫剧流水线"
-        for sub in ("07_数据表格", "_备份", "04_成片"):
+        for sub in ("07_数据表格", "_备份", "04_成片", "_总控"):
             (self.root / sub).mkdir(parents=True)
         os.environ["WORKFLOW_SUBTITLE_ROOTS"] = str(self.root)
         self.assertEqual(subtitles_api.data_roots(), [self.root.resolve()])
+        # 剧名 → 项目号的证据：台账名只有项目号，没有这张对照就无法判断归属
+        self.write_project_doc({"被逼下乡，我闪婚糙汉当后妈": 421})
 
-    def write_ledger(self, name="去字幕_421_任务台账.json", items=None):
+    def write_project_doc(self, mapping: dict[str, int], name="_总控/剧目状态台账.md"):
+        lines = ["# 剧目状态台账", ""]
+        for drama, number in mapping.items():
+            lines += [
+                f"### {drama}（在制）",
+                "",
+                "| 项 | 实况 |",
+                "|---|---|",
+                f"| 根项目 | **{number}**（420/422 为子段）；`--project` 一律填 {number} |",
+                "",
+            ]
+        path = self.root / name
+        path.write_text("\n".join(lines), encoding="utf-8")
+        return path
+
+    def write_ledger(self, name="去字幕_421_任务台账.json", items=None, project_id=421):
         path = self.root / "07_数据表格" / name
         items = items or {"1": {"status": "pulled"}, "2": {"status": "submitted"}}
-        path.write_text(json.dumps({"items": items}, ensure_ascii=False), encoding="utf-8")
+        path.write_text(
+            json.dumps({"project_id": project_id, "items": items}, ensure_ascii=False),
+            encoding="utf-8",
+        )
         return path
 
     def write_csv(self, name="421_去字幕_对账_20261119.csv", rows=None):
@@ -111,8 +131,29 @@ class SummaryTests(Base):
         # 只有空目录，什么都没写
         data = subtitles_api.summary("不存在的剧")
         self.assertFalse(data["ok"])
-        self.assertIn("没有找到字幕台账或对账表", data["error"])
+        self.assertIn("没找到这部剧的去字幕台账", data["error"])
         self.assertIn(str(self.root), data["error"])
+
+    def test_unknown_drama_never_falls_back_to_other_dramas_ledger(self):
+        """API 2026-12-01 实测出来的假成功：任何剧名都返回 481 条。
+
+        这里复现同一形状：树里有 421 的台账，但请求的剧名不是这部剧。
+        以前会回退到「全盘唯一那份」并 ok:true，现在必须失败。
+        """
+        self.write_ledger()
+        self.write_csv()
+        data = subtitles_api.summary("退婚还想让本小姐当妾_第一季")
+        self.assertFalse(data["ok"], data)
+        self.assertEqual(data.get("total"), None)
+        self.assertIn("没找到这部剧的去字幕台账", data["error"])
+        # 候选要列出来，方便人工确认到底是谁的
+        self.assertTrue(data["candidates"]["ledger"])
+
+    def test_empty_project_is_rejected(self):
+        self.write_ledger()
+        data = subtitles_api.summary("")
+        self.assertFalse(data["ok"])
+        self.assertIn("请指定剧名", data["error"])
 
     def test_summary_only_ledger_still_works(self):
         self.write_ledger()
@@ -188,14 +229,30 @@ class MultiRootTests(unittest.TestCase):
         self.a = self.play / "A"
         self.b = self.play / "B"
         for root in (self.a, self.b):
-            for sub in ("07_数据表格", "_备份", "04_成片"):
+            for sub in ("07_数据表格", "_备份", "04_成片", "_总控"):
                 (root / sub).mkdir(parents=True)
+            (root / "_总控" / "剧目状态台账.md").write_text(
+                "\n".join([
+                    "# 剧目状态台账",
+                    "",
+                    "### 剧A（在制）",
+                    "",
+                    "| 项 | 实况 |",
+                    "|---|---|",
+                    "| 根项目 | **421**（420/422 为子段） |",
+                    "",
+                ]),
+                encoding="utf-8",
+            )
         os.environ["WORKFLOW_SUBTITLE_ROOTS"] = os.pathsep.join([str(self.a), str(self.b)])
         self.assertEqual(subtitles_api.data_roots(), [self.a.resolve(), self.b.resolve()])
 
-    def _ledger(self, root: Path, name="去字幕_421_任务台账.json"):
+    def _ledger(self, root: Path, name="去字幕_421_任务台账.json", project_id=421):
         path = root / "_备份" / name
-        path.write_text(json.dumps({"items": {"1": {"status": "pulled"}}}), encoding="utf-8")
+        path.write_text(
+            json.dumps({"project_id": project_id, "items": {"1": {"status": "pulled"}}}),
+            encoding="utf-8",
+        )
         return path
 
     def _csv(self, root: Path, name="421_去字幕_对账_20261119.csv"):
@@ -210,9 +267,9 @@ class MultiRootTests(unittest.TestCase):
     def test_same_root_pair_is_preferred(self):
         """A 只有台账、B 两样都有 → 取 B 那一对，不跨根拼。"""
         self._ledger(self.a)
-        ledger_b = self._ledger(self.b, "去字幕_999_任务台账.json")
+        ledger_b = self._ledger(self.b)
         csv_b = self._csv(self.b)
-        pair = subtitles_api.find_pair("")
+        pair = subtitles_api.find_pair("剧A")
         self.assertEqual(pair["ledger"], ledger_b)
         self.assertEqual(pair["csv"], csv_b)
         self.assertFalse(pair["mixed_roots"])
@@ -222,12 +279,13 @@ class MultiRootTests(unittest.TestCase):
         """只有 A 的台账 + B 的对账 → 能用，但必须标 mixed_roots。"""
         self._ledger(self.a)
         self._csv(self.b)
-        pair = subtitles_api.find_pair("")
+        pair = subtitles_api.find_pair("剧A")
         self.assertTrue(pair["mixed_roots"])
-        data = subtitles_api.summary("")
+        data = subtitles_api.summary("剧A")
         self.assertTrue(data["ok"], data)
         self.assertTrue(data["sources"]["mixed_roots"])
-        self.assertEqual(data["sources"]["root"], "")
+        # root 报的是台账所在的树，mixed_roots=true 表示对账来自另一棵树
+        self.assertEqual(Path(data["sources"]["root"]), self.a.resolve())
 
     def test_style_layer_delivery_dir_is_found(self):
         """新结构 04_成片/<风格>/<剧名>/成片/12.mp4 也要能搜到。"""
@@ -286,7 +344,7 @@ class RouteTests(Base):
         self.write_ledger()
         handler = FakeHandler()
         handled = subtitles_api.handle_get(
-            handler, urlparse("/api/subtitles/summary?project=beibi")
+            handler, urlparse("/api/subtitles/summary?project=被逼下乡")
         )
         self.assertTrue(handled)
         status, payload = handler.calls[0]
