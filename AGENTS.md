@@ -225,8 +225,10 @@ git -c http.proxy=http://127.0.0.1:18443 push
    证明力不一样，前者能覆盖浏览器实际的连接复用行为。
 3. 被动观察之外，要有**主动施压**：把已知会触发问题的那条请求造出来（`--only HB`
    发 `Transfer-Encoding: chunked` 就是这个用途），别等用户撞上。
-4. 长跑期间**别跑全量测试和 `check_test_isolation`**：真实页面心跳会写运行时状态，
-   指纹比对分不清「正常写入」和「测试污染」，会出假 FAIL。
+4. 长跑期间**别跑全量测试**：不是为了防数据污染（`accounts.touch_presence()` 只改内存
+   `_PRESENCE`，不调 `_save_store`，心跳不落盘），而是测试抢 CPU 会让长跑期间的
+   `/api/health` 延迟和超时数据失真，测出来的稳定性数字不能代表真实情况。
+   要跑测试就等长跑收工。
 
 参考实现：`tools/check_stability.py`（`--only J1/J2/J3/J4/HB/HEAT`）。
 
