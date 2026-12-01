@@ -1928,6 +1928,40 @@ html .app .topbar {
   -webkit-backdrop-filter: none;
 }
 
+/* ============================================================
+   底部留白：一条通用规则，两个页面的滚动容器共用
+
+   为什么抽出来：仪表盘（.dash-scroll）和工序页（#chat-log）各写了一套，
+   数字还不一样（前者没有下限、后者写了 168px）。底部被输入条压住这件事
+   今天出现过三次，每次都只在出问题的那个页面补一遍——这就是它反复出现的原因。
+
+   输入条是绝对定位浮在滚动区上的，高度会随内容变：
+     单行 103px / 六行 216px（1440×900 实测）
+   app.js 的 syncComposerOffset() 把「输入条高度 + 32px」写进 --dash-composer-space，
+   但它只在 renderAll() 和窗口 resize 时跑，敲字时 textarea 长高没人通知它，
+   变量会停在旧值。所以这里用 max() 兜一个下限 --composer-safe。
+
+   实测（4 张卡滚到底，看最后一张底边压进输入条多少）：
+     留白 136px  压 97px     ← 原来工序页的值
+     留白 168px  压 64px     ← --composer-safe 取这个
+     留白 232px  压 0px
+     留白 260px  余 28px
+   取 168 而不是 232：单行时输入条只 103px，232 会多出约 96px 空白，
+   短对话也被撑出滚动条，副作用比偶发压住更明显。
+   多行那 64px 由 app.js 在 chat-input 的 input 事件里补一次
+   syncComposerOffset() 根治，补上后变量实时变 248px，max() 自动取大值。
+   ============================================================ */
+:root[data-theme] {
+  --composer-safe: max(var(--dash-composer-space, 150px), 168px);
+}
+
+/* 只覆盖 padding-bottom，横向内边距留给各自页面（.dash-scroll 是 clamp()，
+   #chat-log 是 clamp(16px,3vw,42px)，用 padding 简写会一起冲掉）。 */
+:root[data-theme] .dash-scroll,
+:root[data-theme] #chat-log {
+  padding-bottom: calc(var(--composer-safe) + env(safe-area-inset-bottom, 0px));
+}
+
 /* ---------- 9.5 暗色校准 ---------- */
 /* token 会自动跟上，只有两处需要单独压：
    1) 自己说的话在深底上用实底 accent 会偏亮，混一点 surface 压一档；
