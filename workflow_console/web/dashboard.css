@@ -758,3 +758,31 @@ html .app .topbar {
   background: color-mix(in srgb, var(--bg) 38%, var(--surface));
   border-color: color-mix(in srgb, var(--line) 78%, transparent);
 }
+
+/* ============================================================
+   仪表盘滚动收口：外层不再滚，滚动交给 .dash-scroll
+
+   实测（1440×900，退婚那部剧）：.dash 的 scrollHeight 822、clientHeight 814，
+   多出 8px。原因是 .dash-scroll 用 border-box 撑满 100%，而侧栏 sticky 的
+   max-height 用 calc(100dvh - 76px - composer - 24px) 算，没把这 8px 算进去。
+
+   后果不是「白屏」那种硬故障，但它让整页多出一条滚动条，并在矮窗口
+   （1440×760 实测溢出 131px）下把最后一行推出可视区。
+   ============================================================ */
+.dash {
+  overflow-y: hidden;
+}
+
+.dash-scroll {
+  box-sizing: border-box;
+  height: 100%;
+  overflow-y: auto;
+}
+
+@media (min-width: 1121px) {
+  .dash-side {
+    /* 补上 .app 的上下 10px 内边距与 76px 顶栏，留 24px 呼吸位，
+       避免侧栏把外层再次撑出滚动 */
+    max-height: calc(100dvh - 76px - 20px - var(--dash-composer-space, 150px) - 24px);
+  }
+}
