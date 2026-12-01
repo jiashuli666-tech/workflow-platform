@@ -118,6 +118,7 @@
               <button id="style-anchor" class="popover-action" type="button">风格</button>
               <button id="open-asset-gen" class="popover-action" type="button">资产库</button>
               <button id="add-project" class="popover-action" type="button">添加项目</button>
+              <button id="open-data-export" class="popover-action" type="button">数据导出</button>
               <button id="more-viewer" class="popover-action" type="button">文件面板</button>
               <button id="more-theme" class="popover-action" type="button">切换主题</button>
               <button id="more-visibility" class="popover-action hidden" type="button">设为私密</button>
@@ -1070,6 +1071,36 @@
     </div>
   </div>
 
+  <div id="data-export-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card data-export-card">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">数据导出</div>
+          <div class="modal-sub">只读导出当前剧的剪辑成本台账；系统没有的字段留空，不写 0。</div>
+        </div>
+        <button class="modal-close" type="button" data-close="data-export-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="executor-controls">
+        <label class="field executor-field">
+          <span>导出内容</span>
+          <select id="data-export-kind">
+            <option value="cost">单剧明细（13 列）</option>
+          </select>
+        </label>
+      </div>
+      <div id="data-export-status" class="style-status"></div>
+      <div id="data-export-summary" class="executor-line"></div>
+      <div id="data-export-warnings" class="executor-line warn"></div>
+      <div id="data-export-preview" class="data-export-preview"></div>
+      <div class="modal-actions">
+        <span class="spacer"></span>
+        <button id="data-export-generate" class="btn" type="button">重新生成</button>
+        <button id="data-export-download" class="btn primary" type="button" disabled>下载 CSV</button>
+        <button class="btn" type="button" data-close="data-export-modal">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <div id="prompt-library-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card prompt-library-card">
       <div class="modal-head">
@@ -1148,6 +1179,6 @@
   <input id="asset-import-input" type="file" accept="image/*" multiple hidden>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=20261201g"></script>
+  <script src="app.js?v=20261201h"></script>
 </body>
 </html>

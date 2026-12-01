@@ -135,6 +135,7 @@ const state = {
   subtitleTimer: null,
   subtitleCheck: null,
   subtitleCheckBusy: false,
+  dataExport: { kind: "cost", busy: false, report: null, error: "" },
   assetPollTimer: null,
   assetBusy: false,
   assetGenEntities: [],
@@ -13263,6 +13264,152 @@ iosSelectObserver.observe(document.body, {
 restorePrefs();
 applyResponsiveDefaults();
 startQueuePump();
+
+// ===== 数据导出（只读；接口 GET /api/data/export，未挂时明确报未就绪）=====
+function dataExportFieldKey(field) {
+  if (typeof field === "string") return field;
+  return field?.key || field?.name || field?.label || "";
+}
+
+function dataExportFieldLabel(field) {
+  if (typeof field === "string") return field;
+  return field?.label || field?.name || field?.key || "";
+}
+
+function renderDataExport() {
+  const report = state.dataExport?.report || null;
+  const status = $("data-export-status");
+  const summary = $("data-export-summary");
+  const warnings = $("data-export-warnings");
+  const preview = $("data-export-preview");
+  const download = $("data-export-download");
+  const busy = Boolean(state.dataExport?.busy);
+  if (status) {
+    status.textContent = busy
+      ? "正在生成…"
+      : state.dataExport?.error
+        ? `导出失败：${state.dataExport.error}`
+        : report
+          ? ""
+          : "点「重新生成」读取导出数据。";
+  }
+  if (warnings) {
+    const notes = Array.isArray(report?.warnings) ? report.warnings : [];
+    warnings.textContent = notes.join("；");
+    warnings.classList.toggle("hidden", !notes.length);
+  }
+  if (summary) {
+    if (!report) {
+      summary.textContent = "";
+    } else {
+      const fields = report.fields || report.columns || [];
+      const rows = report.rows || report.cost_rows || [];
+      const bits = [
+        report.drama ? `《${report.drama}》` : "",
+        `${rows.length} 行 × ${fields.length} 列`,
+        report.rule_version || "",
+        report.sample_note || "",
+      ].filter(Boolean);
+      summary.textContent = bits.join(" · ");
+    }
+  }
+  if (preview) {
+    if (!report) {
+      preview.innerHTML = "";
+    } else {
+      const fields = report.fields || report.columns || [];
+      const rows = report.rows || report.cost_rows || [];
+      const keys = fields.map(dataExportFieldKey);
+      const head = fields
+        .map((field) => `<th>${escapeHtml(dataExportFieldLabel(field))}</th>`)
+        .join("");
+      const body = rows
+        .slice(0, 20)
+        .map(
+          (row) =>
+            `<tr>${keys
+              .map((key) => {
+                const value = row?.[key];
+                return `<td>${escapeHtml(
+                  value === null || value === undefined || value === "" ? "—" : String(value)
+                )}</td>`;
+              })
+              .join("")}</tr>`
+        )
+        .join("");
+      preview.innerHTML = `<div class="data-export-scroll"><table class="data-export-table">
+        <thead><tr>${head}</tr></thead><tbody>${body}</tbody>
+      </table></div>${
+        rows.length > 20
+          ? `<div class="executor-line">预览前 20 行，共 ${rows.length} 行；完整内容用「下载 CSV」。</div>`
+          : ""
+      }`;
+    }
+  }
+  if (download) {
+    download.disabled = busy || !report?.csv;
+  }
+}
+
+async function loadDataExport() {
+  if (!state.runId) return;
+  const kind = $("data-export-kind")?.value || "cost";
+  state.dataExport = { kind, busy: true, report: null, error: "" };
+  renderDataExport();
+  try {
+    const data = await apiJson(
+      `/api/data/export?project=${encodeURIComponent(state.runId)}&kind=${encodeURIComponent(kind)}`
+    );
+    if (!data?.ok) throw new Error(data?.error || "导出失败");
+    state.dataExport.report = data;
+  } catch (error) {
+    const message = String(error.message || error);
+    state.dataExport.error = /404|not found/i.test(message)
+      ? "导出接口未就绪（/api/data/export），后端挂载后再试"
+      : message;
+  } finally {
+    state.dataExport.busy = false;
+    renderDataExport();
+  }
+}
+
+async function openDataExport() {
+  if (!state.runId) {
+    toast("先选一部剧再导出");
+    return;
+  }
+  $("data-export-modal")?.classList.remove("hidden");
+  await loadDataExport();
+}
+
+function downloadDataExportCsv() {
+  const report = state.dataExport?.report;
+  const csv = report?.csv;
+  if (!csv) {
+    toast("还没有可下载的 CSV");
+    return;
+  }
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `剪辑成本台账_${String(report.drama || "未命名").replace(
+    /[\\/:*?"<>|]/g,
+    "_"
+  )}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+$("open-data-export")?.addEventListener("click", () => {
+  closeProfilePopover();
+  void openDataExport();
+});
+$("data-export-generate")?.addEventListener("click", () => void loadDataExport());
+$("data-export-download")?.addEventListener("click", downloadDataExportCsv);
+$("data-export-kind")?.addEventListener("change", () => void loadDataExport());
 
 // ===== 版本提示：静态文件更新后提醒刷新（不强制、不打断正在做的工序）=====
 // 为什么不看 build.commit：前端静态文件改了不需要重启服务，commit 不会变；
