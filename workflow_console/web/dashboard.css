@@ -916,3 +916,169 @@ html .app .topbar {
   background: var(--bad);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 18%, transparent);
 }
+
+/* ============================================================
+   卡片内部数据块：去掉硬编码底色，统一走 token
+
+   style.css 里 .action-stat 写死了 #fafaf8（浅色）和 #111114（暗色）。
+   这里用 token 派生，明暗两套跟着走，不用再维护两份。
+
+   选择器必须带 :root[data-theme]：style.css 那边用的是
+   `:root[data-theme="dark"] .action-stat`，属性选择器多一个，
+   只写 `.action-card .action-stat` 压不过它（实测暗色下仍是 #111114）。
+   ============================================================ */
+:root[data-theme] .action-card .action-stat {
+  border-color: color-mix(in srgb, var(--line) 82%, transparent);
+  background: color-mix(in srgb, var(--surface) 86%, var(--bg));
+}
+
+/* 卡片内的次要说明文字：抬到 11px，跟元信息同档 */
+:root[data-theme] .action-card .action-status {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ============================================================
+   契约第 7 节登记的新结构类 + video_insight 的进度/操作区
+
+   这些类在《新工序卡结构契约》(docs/新工序卡结构契约.md) 里已经定名，
+   但样式表里一处都没有。这里一次性补齐，后续 Trae 的拉片、豆包的
+   字幕台账、ChatGPT 的封面方案直接用，避免每个工序各造一套。
+
+   口径沿用：卡片圆角 14px、内部小块 8-10px、字号 11-12px、
+   颜色一律从 --surface / --line / --text / --muted / 语义色派生。
+   ============================================================ */
+
+/* 1. 通用小面板：台账 / 参数表 / 拉片产物列表都用它 */
+.subtitle-ledger,
+.highlight-params,
+.cover-plan {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 88%, var(--bg));
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* 2. 字幕台账：四态用语义色，一眼看出哪几集待处理 */
+.subtitle-ledger .ledger-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.subtitle-ledger .ledger-row + .ledger-row {
+  border-top: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+}
+
+.subtitle-ledger .ledger-ep {
+  min-width: 46px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.subtitle-ledger .ledger-state {
+  margin-left: auto;
+  font-size: 11px;
+}
+
+.subtitle-ledger .ledger-state.is-ready { color: var(--ok); }
+.subtitle-ledger .ledger-state.is-todo { color: var(--warn); }
+.subtitle-ledger .ledger-state.is-unknown { color: var(--muted); }
+
+/* 3. 高光参数：键值成对，数字等宽对齐 */
+.highlight-params {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+}
+
+.highlight-params dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.highlight-params dd {
+  margin: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* 4. 剧名与封面方案：定版名醒目，备选项可点选 */
+.cover-plan .cover-title {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.cover-plan .cover-option {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin-top: 6px;
+  padding: 6px 9px;
+  border: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
+  border-radius: 8px;
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-standard),
+              background var(--duration-fast) var(--ease-standard);
+}
+
+.cover-plan .cover-option:hover {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+}
+
+.cover-plan .cover-option.is-picked {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+}
+
+.cover-plan .cover-option b {
+  font-weight: 600;
+}
+
+.cover-plan .cover-option small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* 5. 工序卡进度条（video_insight / 高光这类耗时的工序用） */
+.step-progress {
+  height: 3px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line) 62%, transparent);
+}
+
+.step-progress > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width var(--duration-base, 240ms) var(--ease-standard, ease);
+}
+
+.step.state-done .step-progress > i { background: var(--ok); }
+.step.state-error .step-progress > i { background: var(--bad); }
+
+/* 6. 工序卡操作区：按钮成排，不换行挤成一坨 */
+.step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.step-actions .btn {
+  font-size: 11px;
+  padding: 5px 11px;
+  border-radius: var(--radius-full, 999px);
+}
