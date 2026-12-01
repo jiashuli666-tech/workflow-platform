@@ -1399,4 +1399,577 @@ html .app .topbar {
   margin-top: 6px;
   font-size: 11px;
   color: var(--muted);
-} 
+}
+
+/* ============================================================
+   8. 工序页视觉对齐（覆盖 style.css 的「灵动岛」胶囊）
+
+   点点截图反馈「变丑、一片灰」。查下来根因不是配色，是
+   style.css:3757 起那套「Dynamic-island stage capsules」还在生效：
+
+     --island-bg: linear-gradient(125deg,#24142f,#48225e,#3b250f)  紫金渐变
+     border-radius: 999px        胶囊
+     ::before / ::after          两层再叠一层渐变 + 高光
+     .dot  5px + box-shadow      0 0 8px 紫色发光
+     .step-title 10px 居中
+     浅色主题更浅一档：#f8f4ff → #fff8e9 → #f2f8ff（淡紫米黄）
+
+   仪表盘已经是中性灰蓝 + 实底 + 大圆角的专业工具风，两页放一起落差极大。
+
+   为什么必须带 :root[data-theme]：这些规则和 style.css 同特异性，
+   只靠文件加载顺序压不住（实测单写 .step 时圆角仍是 0px、背景仍透明）。
+   前缀 +1 个属性选择器才赢，和本项目其它覆盖段的写法一致。
+
+   不改 style.css（公共文件、风险大），只在这里覆盖。
+   ============================================================ */
+:root[data-theme] .step {
+  /* 直接掐掉渐变变量的源头——所有 --island-bg 的引用一起失效 */
+  --island-bg: transparent;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  min-height: 0;
+  padding: 7px 10px;
+  color: color-mix(in srgb, var(--text) 62%, var(--muted));
+  text-align: left;
+  justify-content: flex-start;
+  overflow: visible;
+  contain: none;
+  box-shadow: none;
+  outline: none;
+  transition: background var(--duration-fast, 120ms) var(--ease-standard, ease),
+              color var(--duration-fast, 120ms) var(--ease-standard, ease);
+}
+
+/* 两层渐变伪元素全部关掉 */
+:root[data-theme] .step::before,
+:root[data-theme] .step::after {
+  display: none;
+  content: none;
+}
+
+/* 相邻项之间的 1px 分隔线来自 style.css:8186 的 `:root[data-theme] .step + .step::before`，
+   比上面这条多一个 `.step`，特异性高一档，只写 `.step::before` 关不掉。
+   不关的话 18 条工序会挂 17 根横线，叠加父容器 2px gap，整列看起来是一堆碎卡片，
+   而不是一条连续的工序树。间距统一交给 .step-list 的 gap。 */
+:root[data-theme] .step + .step::before {
+  content: none;
+  display: none;
+  height: 0;
+  background: none;
+}
+
+/* 已完成：降权但不隐身 */
+:root[data-theme] .step.state-done {
+  color: color-mix(in srgb, var(--text) 82%, var(--muted));
+}
+
+/* 待确认 + 下一步：这是当前该看的地方 */
+:root[data-theme] .step.state-needs_confirmation {
+  color: var(--text);
+}
+
+:root[data-theme] .step.next {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* 未开始：保持 muted，但不再整栏一个灰 */
+:root[data-theme] .step.state-idle {
+  color: color-mix(in srgb, var(--text) 58%, var(--muted));
+}
+
+/* active：实底 accent + 白字，和 style.css 的语义一致，只补圆角与收敛 */
+:root[data-theme] .step.active {
+  background: var(--accent);
+  color: #fff;
+  outline: none;
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+:root[data-theme] .step.state-running {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+
+:root[data-theme] .step.state-error {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 9%, transparent);
+  box-shadow: inset 2px 0 0 var(--bad);
+}
+
+/* 悬停：按状态给不同的淡色，不再统一是那层紫金渐变 */
+:root[data-theme] .step.state-done:hover {
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+  transform: none;
+  box-shadow: none;
+}
+
+:root[data-theme] .step.state-needs_confirmation:hover {
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  transform: none;
+  box-shadow: none;
+}
+
+:root[data-theme] .step.state-idle:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--line) 40%, transparent);
+  transform: none;
+  box-shadow: none;
+}
+
+:root[data-theme] .step.active:hover {
+  background: var(--accent);
+  transform: none;
+}
+
+/* 状态点：6px 实心，颜色跟状态走，去掉发光 */
+:root[data-theme] .step .step-indicator,
+:root[data-theme] .step .dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--muted) 70%, transparent);
+  box-shadow: none;
+}
+
+:root[data-theme] .step.state-done .step-indicator,
+:root[data-theme] .step.state-done .dot {
+  background: var(--ok);
+}
+
+:root[data-theme] .step.state-needs_confirmation .step-indicator,
+:root[data-theme] .step.state-needs_confirmation .dot {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 16%, transparent);
+}
+
+:root[data-theme] .step.state-running .step-indicator,
+:root[data-theme] .step.state-running .dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+:root[data-theme] .step.state-error .step-indicator,
+:root[data-theme] .step.state-error .dot {
+  background: var(--bad);
+}
+
+/* active 是实底 accent，点要反转成白，否则看不见 */
+:root[data-theme] .step.active .step-indicator,
+:root[data-theme] .step.active .dot {
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: none;
+}
+
+/* 文字：标题左对齐 13px/600，状态 11px，拉开主次 */
+:root[data-theme] .step .step-title {
+  flex: 0 1 auto;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  text-align: left;
+}
+
+:root[data-theme] .step .step-status {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+:root[data-theme] .step.active .step-status {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+/* 分组标题：和上一组拉开距离 + 一条细线。
+   原来 marginTop 是 0、无分隔线，四组连成一片——「看不出层次」的主因。 */
+:root[data-theme] .sidebar .group-title {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+:root[data-theme] .sidebar .group-title:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* 组内更紧凑，组间距靠上面的 group-title 撑开（原来 style.css 是 14px） */
+:root[data-theme] .step-list {
+  gap: 2px;
+}
+
+/* ============================================================
+   9. 工序页补齐：交付物行 / 消息流 / 下一步卡 / 页面层次
+
+   第 8 节只改了左侧工序树。点点反馈「工序页变丑」，剩下三块还是
+   style.css:6479 起那套 iOS 玻璃主题：
+
+     .artifact       11px 灰字，左右两端没有对齐关系，「待人」/「未生」糊在一起
+     .msg 气泡        用户气泡是蓝色玻璃渐变、助手气泡是白玻璃 + 22px 圆角
+     .action-card     24px 毛玻璃 + 大投影
+     页面底色         .chat #fafaf9、卡片 #fff —— 几乎同色，整页没有层次
+
+   仪表盘是中性灰蓝 + 实底 + 10px 圆角的专业工具风，两页放一起落差很大。
+
+   为什么每条都带 :root[data-theme]：上面那些规则在 style.css 里是
+   裸类名（.msg / .bubble / .artifact / .action-card / .btn），和这里
+   同特异性，只靠 dashboard.css 后加载并不保险（style.css 里 6479 段之后
+   还有 8006 段会对 .action-card 二次赋值）。加属性选择器 +1 特异性才稳。
+   ============================================================ */
+
+/* 工序树分组：原来是每个 .group-items 各套一个白底圆角框
+   （rgba(255,255,255,.7) + 1px 边框 + 6px 圆角），5 个分组就是 5 个抽屉，
+   加组间 2px gap，整列读起来是「碎卡片」而不是一条工序树。
+   工序树要连续：分组只用标题和留白分隔，不各自成盒。 */
+:root[data-theme] .group-items {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+
+/* 组与组之间靠留白分开，靠得比组内松一档，才看得出层次 */
+:root[data-theme] .step-list > .group + .group,
+:root[data-theme] .step-list .group + .group {
+  margin-top: 14px;
+}
+
+/* 分组标题：小一号的栏目标签，不是按钮感 */
+:root[data-theme] .group-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--muted) 88%, var(--text));
+  padding: 0 10px 6px;
+  background: transparent;
+  border: 0;
+}
+
+/* 组内条目数那枚小徽标，别抢戏 */
+:root[data-theme] .group-count {
+  background: color-mix(in srgb, var(--line) 46%, transparent);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+/* 侧栏：style.css:6416 把它做成 26px 圆角 + 半透明白渐变 + 毛玻璃的玻璃卡，
+   和仪表盘的实底工具风不搭，浅色下尤其发虚（工序树下半截看着像糊了一层）。
+   收成实底 + 10px 圆角 + 细描边，和仪表盘同一种卡片语言。 */
+:root[data-theme] .sidebar {
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* ---------- 9.1 左侧：交付物行 ---------- */
+/* 原来 <span>标签</span><span>状态</span> 两个 span 之间只靠 margin-left:auto 推，
+   文字长度一变就在跳。改成 grid 两列：名字吃掉剩余宽度并省略号截断，状态列右对齐不换行。 */
+:root[data-theme] .artifact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: color-mix(in srgb, var(--text) 76%, var(--muted));
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+:root[data-theme] .artifact > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 状态那一列做成小胶囊：done/focus 是中性灰，idle 更淡，
+   和左边工序树的状态点同一套颜色语义（--ok / --warn / --accent / --muted）。 */
+:root[data-theme] .artifact > span:last-child {
+  margin-left: 0;
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line) 34%, transparent);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+:root[data-theme] .artifact:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--line) 34%, transparent);
+  color: var(--text);
+}
+
+:root[data-theme] .artifact:hover:not(:disabled) > span:last-child {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  color: var(--text);
+}
+
+:root[data-theme] .artifact:disabled {
+  color: color-mix(in srgb, var(--muted) 62%, transparent);
+  background: transparent;
+}
+
+:root[data-theme] .artifact:disabled > span:last-child {
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  color: color-mix(in srgb, var(--muted) 78%, transparent);
+}
+
+/* 交付物列表本身：和上面工序树拉开一档，别连成一坨 */
+:root[data-theme] .artifact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+/* ---------- 9.2 中间：消息流 ---------- */
+/* 页面底和卡片分开（style.css 是 #fafaf9 / #fff，几乎同色）。
+   用 --bg 打底，气泡才有地方「浮」起来。 */
+:root[data-theme] .chat {
+  background: var(--bg);
+}
+
+/* 时间戳 9px 太小，抬到 11px 并给一点点字距，扫历史时能定位 */
+:root[data-theme] .msg-meta {
+  padding: 0 6px;
+  color: var(--soft);
+  font-size: 11px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme] .msg {
+  max-width: min(82%, 860px);
+  gap: 4px;
+}
+
+:root[data-theme] .bubble {
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+/* 自己说的话：实底 accent，不再是蓝色玻璃渐变 + 蓝色外发光 */
+:root[data-theme] .msg.user .bubble {
+  border: 1px solid color-mix(in srgb, var(--accent) 72%, transparent);
+  border-radius: 14px 14px 4px 14px;
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 1px 2px rgba(16, 22, 36, 0.1);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* 助手/系统输出的卡：实底 --surface + 1px 描边，把玻璃和模糊全关掉 */
+:root[data-theme] .msg.assistant .bubble,
+:root[data-theme] .msg.assistant .bubble.asset-event {
+  border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
+  border-radius: 14px 14px 14px 4px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(16, 22, 36, 0.045);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* 系统提示（「已回滚到拆集」这类）：中性小胶囊，不抢主对话 */
+:root[data-theme] .msg.system .bubble {
+  border: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 62%, var(--bg));
+  color: var(--muted);
+  font-size: 11px;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-theme] .msg.error .bubble {
+  border-color: color-mix(in srgb, var(--bad) 42%, transparent);
+  background: color-mix(in srgb, var(--bad) 7%, var(--surface));
+  color: var(--bad);
+}
+
+/* 入队中的消息：虚线边 + 降低不透明度，语义不变只换配色 */
+:root[data-theme] .msg.queued .bubble {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--line) 88%, transparent);
+  background: color-mix(in srgb, var(--surface) 60%, var(--bg));
+}
+
+/* ---------- 9.3 底部：「下一步」卡片 ---------- */
+/* 卡片：实底 + 10px 圆角 + 很轻的阴影，和仪表盘 .dash-card 同一档。
+   style.css 里 24px 毛玻璃 + backdrop blur 会被这里的 border-radius 覆盖，
+   但 filter 必须显式关掉，否则吸底时下层文字还会被糊上来。 */
+:root[data-theme] .action-card {
+  border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
+  border-radius: var(--radius-xl, 10px);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(16, 22, 36, 0.05), 0 10px 26px rgba(16, 22, 36, 0.05);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* 吸底那张卡片：底色不能半透，否则滚动时下面的消息会透出来 */
+:root[data-theme] .chat-messages > .action-card:last-child {
+  background: var(--surface);
+}
+
+/* 按钮三档：主（实心 accent）/ 次（描边）/ 文字（无底无边）。
+   style.css 的 .btn 是 10px + 999px 胶囊，这里是 12px + 8px；
+   .btn.hs-mini 是寒霜预检那排小按钮，保持胶囊不跟着变方。 */
+:root[data-theme] .action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+:root[data-theme] .action-row > .btn,
+:root[data-theme] .action-card .btn {
+  padding: 6px 14px;
+  border: 1px solid color-mix(in srgb, var(--line) 92%, transparent);
+  border-radius: 8px;
+  background: var(--surface);
+  color: color-mix(in srgb, var(--text) 88%, var(--muted));
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.55;
+  box-shadow: none;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+:root[data-theme] .action-row > .btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--line) 30%, var(--surface));
+  border-color: color-mix(in srgb, var(--line) 100%, transparent);
+  color: var(--text);
+}
+
+:root[data-theme] .action-row > .btn.primary,
+:root[data-theme] .action-card .btn.primary {
+  border-color: color-mix(in srgb, var(--accent) 78%, transparent);
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+:root[data-theme] .action-row > .btn.primary:hover:not(:disabled),
+:root[data-theme] .action-card .btn.primary:hover:not(:disabled) {
+  background: var(--color-accent-strong, var(--accent));
+  border-color: color-mix(in srgb, var(--accent) 90%, transparent);
+  color: #fff;
+}
+
+:root[data-theme] .action-row > .btn:disabled,
+:root[data-theme] .action-card .btn:disabled {
+  background: color-mix(in srgb, var(--surface) 60%, var(--bg));
+  color: var(--soft);
+  border-color: color-mix(in srgb, var(--line) 60%, transparent);
+  opacity: 1;
+}
+
+:root[data-theme] .action-row > .btn.primary:disabled {
+  background: color-mix(in srgb, var(--accent) 32%, var(--surface));
+  border-color: transparent;
+  color: color-mix(in srgb, #fff 74%, transparent);
+}
+
+/* 寒霜那排小按钮（预检 / 试跑 / 写入 / 备份）本来就是密集工具条，
+   保持胶囊 + 更小一号，不要跟着 8px 直角化（它们是「动作标签」不是主操作）。 */
+:root[data-theme] .action-card .btn.hs-mini {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+}
+
+/* 卡片里的进度条：去掉 iOS 蓝色渐变和蓝色外发光，跟着 --accent 走 */
+:root[data-theme] .progress-track {
+  background: color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+:root[data-theme] .progress-fill {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+/* ---------- 9.4 输入条 ---------- */
+/* 底部输入条是绝对定位浮在消息流上的，底色必须实一点，
+   否则滚上来的气泡会透过去（仪表盘侧栏已经做过同样的处理）。 */
+:root[data-theme] .composer {
+  border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 96%, var(--bg));
+  box-shadow: 0 1px 2px rgba(16, 22, 36, 0.05), 0 12px 30px rgba(16, 22, 36, 0.07);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* ---------- 9.5 暗色校准 ---------- */
+/* token 会自动跟上，只有两处需要单独压：
+   1) 自己说的话在深底上用实底 accent 会偏亮，混一点 surface 压一档；
+   2) 吸底卡片和输入条的投影在深底上是黑的，换成更淡的。 */
+:root[data-theme="dark"] .msg.user .bubble {
+  border-color: color-mix(in srgb, var(--accent) 62%, transparent);
+  background: color-mix(in srgb, var(--accent) 88%, #0d0e11);
+  box-shadow: none;
+}
+
+:root[data-theme="dark"] .action-card {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 12px 30px rgba(0, 0, 0, 0.22);
+}
+
+:root[data-theme="dark"] .composer {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 14px 34px rgba(0, 0, 0, 0.3);
+}
+
+/* ---------- 9.6 窄屏 ---------- */
+/* 390 宽下 .msg 的 82% 太窄、气泡内边距又吃宽度，正文一换行就断得很难看；
+   气泡左右 10px、卡片 8px，先把横向空间让给文字。 */
+@media (max-width: 720px) {
+  :root[data-theme] .msg {
+    max-width: calc(100% - 8px);
+  }
+
+  :root[data-theme] .bubble {
+    padding: 9px 12px;
+    font-size: 13px;
+  }
+
+  :root[data-theme] .action-card {
+    border-radius: var(--radius-lg, 8px);
+  }
+
+  :root[data-theme] .action-row {
+    gap: 6px;
+  }
+
+  :root[data-theme] .action-row > .btn,
+  :root[data-theme] .action-card .btn {
+    padding: 6px 12px;
+  }
+}
+
