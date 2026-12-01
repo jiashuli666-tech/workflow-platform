@@ -2015,8 +2015,29 @@ class Handler(SimpleHTTPRequestHandler):
                 episode = (self.headers.get("X-Episode") or "01").strip()
                 state = pipeline.create_run(drama, style, filename, data)
                 state["selected_episode"] = episode
+                # 顺带建项目卡：不补这一步，新同事拖入剧本后项目列表和首页仍是空的
+                # （2026-12-01 回归 C1）。建卡失败不阻断上传——流水线本身已经落盘了，
+                # 但要把失败原因带回响应，别让人以为卡也建好了。
+                linked = {"ok": False, "error": "未建卡"}
+                try:
+                    run_paths = state.get("paths") or {}
+                    linked = projects.ensure_for_run(
+                        state.get("drama") or drama,
+                        style,
+                        owner_id=self.actor().get("user_id", ""),
+                        paths={
+                            key: run_paths[key]
+                            for key in ("script_dir", "asset_dir", "storyboard_dir")
+                            if run_paths.get(key)
+                        },
+                    )
+                    if linked.get("ok"):
+                        state["project_id"] = (linked.get("project") or {}).get("id", "")
+                except Exception as exc:
+                    logger.exception("project card for upload failed")
+                    linked = {"ok": False, "error": str(exc)}
                 pipeline._save(state)
-                self.send_json({"ok": True, "state": state})
+                self.send_json({"ok": True, "state": state, "project": linked})
             except Exception as exc:
                 logger.exception("pipeline upload failed")
                 self.send_json({"ok": False, "error": str(exc)}, 400)

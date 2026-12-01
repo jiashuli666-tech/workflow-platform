@@ -3324,14 +3324,11 @@ def asset_gen_generate(
         return {"ok": False, "error": "流水线不存在"}
     if _stage(state, "assets")["status"] != "done":
         return {"ok": False, "error": "先确认资产清单入库"}
-    if not zizi.service_online():
-        return {
-            "ok": False,
-            "error": (
-                "字字动画服务未启动（127.0.0.1:8766）。"
-                "请先在桌面打开字字动画并登录，再重新加入队列。"
-            ),
-        }
+    health = zizi.probe()
+    if not health.get("ok"):
+        # 区分「没启动」和「端口被别的程序占了」：以前两者都报「字字未启动」，
+        # 用户按提示打开字字也修不好（2026-12-01 被剪映 gateway 占端口那次）。
+        return {"ok": False, "error": health.get("error") or "字字动画服务不可用"}
     selected_types = [item for item in (types or ["character", "location", "item"]) if item in {"character", "location", "item"}]
     if not selected_types:
         return {"ok": False, "error": "至少选择一种资产类型"}

@@ -21,7 +21,13 @@ THREADS_DIR = config.THREADS_DIR
 
 
 def load_projects() -> list[dict]:
-    return json.loads(PROJECTS_FILE.read_text(encoding="utf-8"))
+    # 文件不存在按空库处理：全新安装、或者项目卡还没落过盘的时候，
+    # 读项目列表不该抛 FileNotFoundError（上传剧本时的建卡就卡在这里）。
+    # 文件存在但内容坏了仍然抛出来——那是真问题，不能当成空库糊过去。
+    try:
+        return json.loads(PROJECTS_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
 
 
 def get_project(project_id: str) -> dict | None:
@@ -134,6 +140,48 @@ def create_project(
         # 权限登记失败不能让建卡半途而废（卡已落盘）；留痕让 server 层能报出来
         return {"ok": True, "project": project, "access_registered": False}
     return {"ok": True, "project": project, "access_registered": True}
+
+
+def ensure_for_run(
+    name: str,
+    style: str,
+    *,
+    owner_id: str = "",
+    paths: dict | None = None,
+    visibility: str = "private",
+) -> dict:
+    """拖入剧本建流水线时，顺带把它对应的项目卡建上。
+
+    2026-12-01 回归（C1）发现：`/api/pipeline/upload` 只建流水线、不建项目卡，
+    于是新同事装完空工作台、拖进剧本后，项目列表和仪表盘仍然是空的——
+    「装完能不能直接用」的第一步就断在这里。原来只有迁移脚本会调
+    `create_project`（老剧的卡是反建出来的），界面上没有任何入口。
+
+    同名卡已存在就复用（重复拖入同一部剧不该多出一张卡），
+    返回里的 `created` 区分是新建还是复用。
+    """
+    wanted = str(name or "").strip()
+    if not wanted:
+        return {"ok": False, "error": "项目名不能为空"}
+    # 单机模式（关鉴权、拿不到登录身份）没有 owner 可记。
+    # 这时若建成 private，`project_org.visible_projects` 判下来谁都看不见——
+    # 包括刚拖入剧本的这个人，项目列表还是空的，等于没修。
+    # 单机机器上「团队可见」就是「这台机器上可见」，没有额外的泄露面。
+    if not str(owner_id or "").strip():
+        visibility = "team"
+    for item in load_projects():
+        if str(item.get("name") or "") == wanted:
+            return {"ok": True, "project": item, "created": False}
+    result = create_project(
+        wanted,
+        style,
+        owner_id=owner_id,
+        visibility=visibility,
+        paths=paths,
+    )
+    if not result.get("ok"):
+        return result
+    return {**result, "created": True}
 
 
 # --------------------------------------------------------------------------

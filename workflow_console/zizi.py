@@ -23,12 +23,55 @@ from pathlib import Path
 BASE = "http://127.0.0.1:8766"
 
 
-def service_online(timeout: float = 0.8) -> bool:
+def probe(timeout: float = 5.0) -> dict:
+    """字字动画到底在不在线——端口通不算数。
+
+    2026-12-01 回归查出：8766 被剪映插件的 gateway 占着，旧实现只做
+    `socket.create_connection`，端口一通就报「在线」，界面提示「字字已连接」，
+    真调 `/v1/tools/call` 全部 404。生图、白膜预演、同步资产都走这条路，
+    表现成「点了没反应 / 404」，而错误信息还怪在字字没启动上。
+
+    现在真发一次 `zzdh_connection_status`，只有拿到 JSON 才算在线；
+    端口通但接口不对，明确告诉用户「被别的程序占了」。
+    """
     try:
-        with socket.create_connection(("127.0.0.1", 8766), timeout=timeout):
-            return True
+        with socket.create_connection(("127.0.0.1", 8766), timeout=1.0):
+            pass
     except OSError:
-        return False
+        return {
+            "ok": False,
+            "reason": "down",
+            "error": "字字动画没启动（127.0.0.1:8766 连不上）。请先打开字字动画并登录。",
+        }
+    try:
+        data = call("zzdh_connection_status", {}, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        return {
+            "ok": False,
+            "reason": "occupied",
+            "error": (
+                f"127.0.0.1:8766 被别的程序占用了（字字接口返回 HTTP {exc.code}）。"
+                "常见原因是剪映插件的 gateway 也用了这个端口，"
+                "把其中一个换掉端口后再试。"
+            ),
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "reason": "bad-response",
+            "error": f"字字接口没有正常返回：{exc}",
+        }
+    if not isinstance(data, dict):
+        return {
+            "ok": False,
+            "reason": "bad-response",
+            "error": "字字接口返回的不是 JSON 对象",
+        }
+    return {"ok": True, "reason": "ok", "status": data}
+
+
+def service_online(timeout: float = 0.8) -> bool:
+    return bool(probe(timeout=max(timeout, 5.0)).get("ok"))
 
 
 def call(name: str, arguments: dict | None = None, timeout: int = 120) -> dict:
