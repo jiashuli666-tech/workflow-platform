@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -141,6 +142,44 @@ def check_static(client: Client, res: Result) -> None:
             res.add(f"取 {name}", False, f"HTTP {status} {snippet(body)}")
             continue
         local = WEB / name
+        # index.html 由服务端按文件 mtime 现算 ?v=（见 server.index_html_bytes），
+        # 下发的字节和磁盘本来就不一样。但「抹掉 ?v= 再比字节」等于放弃了这条检测：
+        # 哪天注入失效、退回手写版本号，照样是绿的，而「改了前端浏览器还拿旧文件」
+        # 正是这样发生的。所以这里改成校验「每个 ?v= 是否等于该文件的 mtime」。
+        if name == "index.html" and local.exists():
+            text = body.decode("utf-8", "replace")
+            refs = re.findall(
+                r'(?:src|href)="([^":]+?\.(?:js|css))\?v=([^"]+)"', text
+            )
+            if not refs:
+                res.add(
+                    f"{name} 版本号注入",
+                    False,
+                    "返回的 HTML 里没有可校验的本地 js/css 引用",
+                )
+                continue
+            drift = []
+            for rel, tag in refs:
+                target = WEB / rel
+                if not target.exists():
+                    drift.append(f"{rel}（磁盘上不存在）")
+                    continue
+                expect = str(int(target.stat().st_mtime))
+                if tag != expect:
+                    drift.append(f"{rel} 服务端={tag} 文件mtime={expect}")
+            if drift:
+                res.add(
+                    f"{name} 版本号注入",
+                    False,
+                    "版本号与文件 mtime 不一致：" + "；".join(drift),
+                )
+            else:
+                res.add(
+                    f"{name} 版本号注入",
+                    True,
+                    f"{len(refs)} 个引用全部等于文件 mtime",
+                )
+            continue
         if not local.exists():
             res.add(f"取 {name}", True, f"{len(body)} 字节（磁盘上无此文件，跳过比对）")
         elif sha256(body) == sha256(local.read_bytes()):
