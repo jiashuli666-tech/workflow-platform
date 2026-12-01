@@ -1781,8 +1781,16 @@ function restorePrefs() {
     if (width >= 220 && width <= 520) {
       document.documentElement.style.setProperty("--sidebar-width", `${width}px`);
     }
-    const collapsed = JSON.parse(localStorage.getItem("pipeline-collapsed") || "[]");
-    state.collapsed = new Set(Array.isArray(collapsed) ? collapsed : []);
+    const savedCollapsed = localStorage.getItem("pipeline-collapsed");
+    if (savedCollapsed === null) {
+      // 首次进入：18 条工序全展开约 1690px，可视区只有 717px，
+      // 后面几组会被裁掉且没有任何提示。默认只留「前期」展开；
+      // 用户点过分组后 saveCollapsed() 会写 localStorage，之后尊重用户选择。
+      state.collapsed = new Set(["post", "delivery"]);
+    } else {
+      const collapsed = JSON.parse(savedCollapsed);
+      state.collapsed = new Set(Array.isArray(collapsed) ? collapsed : []);
+    }
   } catch {}
   const viewerWidth = Number(localStorage.getItem("viewer-width"));
   if (viewerWidth >= 280 && viewerWidth <= 680) {
