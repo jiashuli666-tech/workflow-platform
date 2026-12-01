@@ -1303,4 +1303,100 @@ html .app .topbar {
   font-size: 11px;
   line-height: 1.55;
   color: var(--warn);
+}
+
+/* ============================================================
+   7. 数据导出弹层
+
+   ChatGPT 加的弹窗结构是
+     #data-export-modal > .modal-card.data-export-card
+       > .data-export-scroll > table.data-export-table
+
+   但整个项目里 table / thead / tbody / th / td 一条规则都没有，
+   所以之前点开就是浏览器默认的裸表格（黑字、双线边框、无内边距）。
+   这里补齐，弹窗外壳复用现有 .modal-card，只补表格这一层。
+
+   这些类是全新的，style.css 里没有同名规则，不需要 :root[data-theme] 前缀。
+   ============================================================ */
+/* 宽度为什么用双类：style.css:4016 的 .modal-card 是 min(460px,100%)，
+   单写 .data-export-card 特异性不够，实测仍被压到 716px、13 列挤成一团。
+   .modal-card.data-export-card 是 0,2,0，才压得住。 */
+.modal-card.data-export-card {
+  /* 13 列 + 长剧名：给足宽度，但不超过视口，超出交给横向滚动 */
+  width: min(1120px, calc(100vw - 48px));
+  max-width: calc(100vw - 48px);
+}
+
+.data-export-scroll {
+  max-height: min(56vh, 520px);
+  margin-top: 8px;
+  overflow: auto;
+  border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.data-export-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: nowrap;
+}
+
+/* 表头：滚动时留在顶部，否则 13 列一滚就不知道哪列是什么 */
+.data-export-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
+  background: color-mix(in srgb, var(--surface) 88%, var(--bg));
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  letter-spacing: 0.01em;
+}
+
+.data-export-table tbody td {
+  padding: 7px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+  color: var(--text);
+  vertical-align: top;
+}
+
+.data-export-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.data-export-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+/* 数字对齐：整表用等宽数字。
+   app.js 生成单元格时只有 <td>（必要时带 title），没有 numeric 类，
+   所以不按列选，直接对全表生效——等宽数字对文字列没有副作用，
+   而 46.51 / 46.86 这种位数不齐的列会整齐很多。 */
+.data-export-table td {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* 系统没有来源的列（剪辑/金额/单位成本…）：
+   app.js 只对「有理由说明」的列加 title，单元格文本是「—」。
+   所以用 td[title] 识别，不靠 class。muted + 居中，
+   看起来要像「没填」，不能像 0，也不能像报错。 */
+.data-export-table td[title] {
+  color: var(--muted);
+  text-align: center;
+  cursor: help;
+}
+
+/* 采样说明 / 行数提示这类附注跟着表格走，和 executor-line 同档字号 */
+.data-export-card > .executor-line {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
 } 
