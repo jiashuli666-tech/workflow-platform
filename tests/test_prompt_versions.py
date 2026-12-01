@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONSOLE = REPO_ROOT / "workflow_console"
@@ -73,22 +74,7 @@ tearDownModule = lambda: None  # noqa: E731
 
 class PromptVersionsTest(unittest.TestCase):
     def setUp(self) -> None:
-        # 每个用例重置现行文件与版本目录，互不影响
-        import shutil
-
-        for path in (VERSIONS,):
-            shutil.rmtree(path, ignore_errors=True)
-        live = PROMPTS / "00_流程文档/01_提示词/演示提示词_v1.2.txt"
-        live.write_text("第一行\n旧规则 A\n旧规则 B\n", encoding="utf-8")
-        manifest = json.loads(q_prompt_manifest().read_text(encoding="utf-8"))
-        for item in manifest["prompts"]:
-            if item["key"] == "PROMPT_DEMO":
-                item["version"] = "1.2"
-                item["bytes"] = live.stat().st_size
-                item["sha256"] = prompt_versions._sha256(live.read_bytes())[:16]
-        q_prompt_manifest().write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        reset_sandbox()
 
     def test_list_shows_current_version(self) -> None:
         items = {row["key"]: row for row in prompt_versions.list_prompts()}
@@ -201,6 +187,93 @@ class PromptVersionsTest(unittest.TestCase):
         new_file = SANDBOX / "v1.3.txt"
         new_file.write_text("第一行\n新规则 A\n旧规则 B\n", encoding="utf-8")
         prompt_versions.register("PROMPT_DEMO", "1.3", str(new_file), actor="测试")
+
+
+class _FakeHandler:
+    """只实现 prompt_versions 用到的四个方法，模拟 server.py 的 Handler。"""
+
+    def __init__(self, actor: dict | None = None, body: dict | None = None):
+        self.sent: list[tuple[int, dict]] = []
+        self._actor = actor or {}
+        self._body = body or {}
+
+    def send_json(self, payload, status=200, headers=None):
+        self.sent.append((status, payload))
+
+    def read_json_body(self):
+        return self._body
+
+    def actor(self):
+        return self._actor
+
+
+class PromptVersionsHttpTest(unittest.TestCase):
+    """HTTP 适配层：路由分发、未登录/只读角色拦截。"""
+
+    def setUp(self) -> None:
+        reset_sandbox()
+
+    def test_get_content(self) -> None:
+        handler = _FakeHandler()
+        parsed = SimpleNamespace(path="/api/prompts/content", query="name=PROMPT_DEMO")
+        self.assertTrue(prompt_versions.handle_get(handler, parsed))
+        status, payload = handler.sent[-1]
+        self.assertEqual(status, 200)
+        self.assertIn("旧规则 A", payload["text"])
+
+    def test_get_unknown_name_returns_400(self) -> None:
+        handler = _FakeHandler()
+        parsed = SimpleNamespace(path="/api/prompts/versions", query="name=PROMPT_NOPE")
+        self.assertTrue(prompt_versions.handle_get(handler, parsed))
+        status, payload = handler.sent[-1]
+        self.assertEqual(status, 400)
+        self.assertFalse(payload["ok"])
+
+    def test_post_blocked_for_viewer(self) -> None:
+        handler = _FakeHandler(actor={"role": "viewer", "username": "lucky"},
+                               body={"name": "PROMPT_DEMO", "version": "1.3"})
+        parsed = SimpleNamespace(path="/api/prompts/apply", query="")
+        self.assertTrue(prompt_versions.handle_post(handler, parsed))
+        status, payload = handler.sent[-1]
+        self.assertEqual(status, 403)
+        self.assertFalse(payload["ok"])
+        self.assertFalse(q_ledger().exists(), "被拒的请求不许留下台账记录")
+
+    def test_post_owner_dry_run_does_not_write(self) -> None:
+        prompt_versions.register("PROMPT_DEMO", "1.3", str(q_live_new_v13()), actor="测试")
+        before = q_live().read_bytes()
+        handler = _FakeHandler(actor={"role": "owner", "username": "点点"},
+                               body={"name": "PROMPT_DEMO", "version": "1.3", "dry_run": True})
+        parsed = SimpleNamespace(path="/api/prompts/apply", query="")
+        self.assertTrue(prompt_versions.handle_post(handler, parsed))
+        status, payload = handler.sent[-1]
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["same"])
+        self.assertEqual(q_live().read_bytes(), before, "dry_run 不许写盘")
+
+
+def q_live_new_v13() -> Path:
+    path = SANDBOX / "v1.3_http.txt"
+    path.write_text("第一行\n新规则 A\n旧规则 B\n", encoding="utf-8")
+    return path
+
+
+def reset_sandbox() -> None:
+    """每个用例重置现行文件、清单版本与版本目录，互不影响。"""
+    import shutil
+
+    shutil.rmtree(VERSIONS, ignore_errors=True)
+    live = q_live()
+    live.write_text("第一行\n旧规则 A\n旧规则 B\n", encoding="utf-8")
+    manifest = json.loads(q_prompt_manifest().read_text(encoding="utf-8"))
+    for item in manifest["prompts"]:
+        if item["key"] == "PROMPT_DEMO":
+            item["version"] = "1.2"
+            item["bytes"] = live.stat().st_size
+            item["sha256"] = prompt_versions._sha256(live.read_bytes())[:16]
+    q_prompt_manifest().write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
 
 
 def q_prompt_manifest() -> Path:
