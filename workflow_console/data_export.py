@@ -278,6 +278,13 @@ def build(run_id: str) -> dict:
         unavailable["时长(分.秒)"] = "这部剧还没有成片文件"
         unavailable["换算(分钟)"] = "同上"
 
+    # 集数和成片数对不上时要说出来，否则做账的人会以为缺的那集只是没量到。
+    if episodes and videos and len(videos) != len(episodes):
+        warns.append(
+            f"分集 {len(episodes)} 集、成片只有 {len(videos)} 个，"
+            f"缺 {len(episodes) - len(videos)} 集"
+        )
+
     total_seconds = round(sum(d for _, _, d in durations), 2) if durations else None
     total_minutes = round(total_seconds / 60, 2) if total_seconds else None
 
@@ -292,12 +299,6 @@ def build(run_id: str) -> dict:
         warns.append(month_note)
     unavailable["天数"] = "剪辑工期是人工记录的账，run state 里没有工时字段（updated_at 会被聊天刷新，不能用）"
     unavailable["制作周期"] = "同上，只能人工填"
-
-    if truncated:
-        warns.append(
-            f"成片共 {len(videos)} 个，本次只量了前 {MAX_PROBE_VIDEOS} 个；"
-            "「时长/换算」是按已量的部分算的，不是全剧合计"
-        )
 
     # 「平均日产量」= 合计分钟 ÷ 天数；天数没有来源，所以它永远算不出来。
     # 不再用「换算分钟」单独推一个看着合理的数。
@@ -373,6 +374,12 @@ def build(run_id: str) -> dict:
                 (
                     f"实际参与合计 {len(durations)} 个"
                     if (truncated or failed_probe) else ""
+                ),
+                # 两列并排容易看成算错：左列是「分.秒」，右列是十进制分钟
+                (
+                    "「时长(分.秒)」是分秒格式（如 46.51 = 46 分 51 秒），"
+                    "「换算(分钟)」才是十进制分钟，做账以换算列为准"
+                    if total_seconds else ""
                 ),
             ) if note
         ),

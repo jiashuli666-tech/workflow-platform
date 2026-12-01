@@ -226,6 +226,52 @@ class DataExportTest(unittest.TestCase):
         # 合计只按 2 个算 = 20 分钟
         self.assertEqual(report["cost_rows"][0]["换算(分钟)"], 20.0)
 
+    def test_warnings_have_no_duplicate_sampling_notice(self):
+        """同一条采样告警不能出现两遍（上一版 truncated 分支写重了）。"""
+        (self.deliver / "成片").mkdir()
+        for i in range(1, 6):
+            (self.deliver / "成片" / f"{i}.mp4").write_bytes(b"x")
+        run_id, _ = self._write_run()
+        with mock.patch.object(data_export, "MAX_PROBE_VIDEOS", 2), mock.patch.object(
+            data_export, "duration_seconds", return_value=300.0
+        ):
+            report = data_export.build(run_id)
+        warns = report["warnings"]
+        self.assertEqual(
+            len(warns), len(set(warns)), f"warnings 有重复条目：{warns}"
+        )
+        dup = [w for w in warns if "只量了前" in w]
+        self.assertEqual(len(dup), 1, f"采样告警应该只有一条，实际 {len(dup)} 条")
+
+    def test_episode_count_mismatch_is_warned(self):
+        """七零那种 77 集、76 个成片，必须明确说缺 1 集。"""
+        (self.deliver / "成片").mkdir()
+        for name in ("1.mp4", "2.mp4"):
+            (self.deliver / "成片" / name).write_bytes(b"x")
+        run_id, _ = self._write_run()
+        # 造 3 集分集产物，但只有 2 个成片
+        script_dir = Path(self.tmp / "script")
+        script_dir.mkdir(parents=True, exist_ok=True)
+        for i in (1, 2, 3):
+            (script_dir / f"测试剧-{i:02d}.txt").write_text("x", encoding="utf-8")
+        with mock.patch.object(data_export, "duration_seconds", return_value=600.0):
+            report = data_export.build(run_id)
+        self.assertTrue(
+            any("缺 1 集" in w for w in report["warnings"]),
+            f"应告警缺 1 集，实际 warnings={report['warnings']}",
+        )
+
+    def test_sample_note_explains_two_duration_columns(self):
+        """「时长(分.秒)」和「换算(分钟)」并排容易被当成算错，必须说明。"""
+        (self.deliver / "成片").mkdir()
+        (self.deliver / "成片" / "1.mp4").write_bytes(b"x")
+        run_id, _ = self._write_run()
+        with mock.patch.object(data_export, "duration_seconds", return_value=2811.0):
+            report = data_export.build(run_id)
+        note = report["sample_note"]
+        self.assertIn("分秒格式", note)
+        self.assertIn("换算(分钟)", note)
+
     def test_duration_text_pads_seconds_to_two_digits(self):
         """duration-rule-v1：15 分 30 秒必须写 15.30，不能写 15.3。"""
         self.assertEqual(data_export._fmt_mmss(930.0), "15.30")
