@@ -13304,11 +13304,11 @@ function renderDataExport() {
     } else {
       const fields = report.fields || report.columns || [];
       const rows = report.rows || report.cost_rows || [];
+      const sources = report.sources || {};
       const bits = [
         report.drama ? `《${report.drama}》` : "",
         `${rows.length} 行 × ${fields.length} 列`,
-        report.rule_version || "",
-        report.sample_note || "",
+        report.rule_version || sources.rule_version || "",
       ].filter(Boolean);
       summary.textContent = bits.join(" · ");
     }
@@ -13319,6 +13319,8 @@ function renderDataExport() {
     } else {
       const fields = report.fields || report.columns || [];
       const rows = report.rows || report.cost_rows || [];
+      const sources = report.sources || {};
+      const unavailable = report.unavailable || {};
       const keys = fields.map(dataExportFieldKey);
       const head = fields
         .map((field) => `<th>${escapeHtml(dataExportFieldLabel(field))}</th>`)
@@ -13330,16 +13332,24 @@ function renderDataExport() {
             `<tr>${keys
               .map((key) => {
                 const value = row?.[key];
-                return `<td>${escapeHtml(
-                  value === null || value === undefined || value === "" ? "—" : String(value)
+                const reason = unavailable[key] || "";
+                const text =
+                  value === null || value === undefined || value === ""
+                    ? "—"
+                    : String(value);
+                return `<td${reason ? ` title="${escapeHtml(reason)}"` : ""}>${escapeHtml(
+                  text
                 )}</td>`;
               })
               .join("")}</tr>`
         )
         .join("");
+      const sampleNote = report.sample_note || sources.sample_note || "";
       preview.innerHTML = `<div class="data-export-scroll"><table class="data-export-table">
         <thead><tr>${head}</tr></thead><tbody>${body}</tbody>
       </table></div>${
+        sampleNote ? `<div class="executor-line">${escapeHtml(sampleNote)}</div>` : ""
+      }${
         rows.length > 20
           ? `<div class="executor-line">预览前 20 行，共 ${rows.length} 行；完整内容用「下载 CSV」。</div>`
           : ""
