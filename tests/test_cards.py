@@ -161,6 +161,18 @@ class QuotaTests(unittest.TestCase):
 
 
 class ReadCardsTests(unittest.TestCase):
+    def test_structure_only_row_is_blocked(self):
+        """正文版为空、只有结构版时必须拦住——不许把分析稿当正稿投喂。"""
+        row = cards.CardRow(
+            编号="R01", 名称="沈晚棠_喜服", 画幅="16:9",
+            提示词="",
+            提示词_结构版="次表面散射，85mm 镜头。" + cards.LAYOUT_SENTENCE,
+            反向提示词=cards.negative_prompt(),
+        )
+        self.assertEqual(row.prompt(), "")  # 不兜底
+        codes = [i["code"] for i in cards.validate_row(row)]
+        self.assertIn("structure_only", codes)
+
     def _write(self, encoding, rows):
         fd, path = tempfile.mkstemp(suffix=".csv")
         os.close(fd)

@@ -114,17 +114,18 @@ class CardRow:
     提示词_结构版: str = ""
 
     def prompt(self) -> str:
-        """投喂用正文版优先。
+        """投喂口径：只用正文版。
 
         实测（63 条存量）：`提示词` 列 0/63 带摄影术语、中位 618 字；
         `提示词_结构版` 列 63/63 带「次表面散射」等术语、中位 937 字。
-        结构版是拆结构用的分析稿，不能直接投喂——术语会把画风推向真人写实。
+        结构版是拆结构用的分析稿，禁止投喂——所以正文版为空时**不兜底**，
+        宁可让体检报 structure_only，也不能把分析稿当正稿发出去。
         """
-        return self.提示词 or self.提示词_结构版
+        return self.提示词
 
     def structure_prompt(self) -> str:
-        """结构分析稿（带画风术语），只用于比对，不用于投喂。"""
-        return self.提示词_结构版 or self.提示词
+        """结构分析稿（带画风术语），只用于比对，禁止投喂。"""
+        return self.提示词_结构版
 
 
 # ---------------------------------------------------------------- 拼提示词
@@ -238,6 +239,11 @@ def validate(
 
 
 def validate_row(row: CardRow, *, face_card: bool = False) -> List[Dict[str, str]]:
+    if not strip_ws(row.提示词) and strip_ws(row.提示词_结构版):
+        return [_issue(
+            "structure_only", "error",
+            "这一行只有结构版（带摄影术语的分析稿），没有正文版——结构版禁止投喂",
+        )]
     return validate(
         row.prompt(),
         filename=row.文件名,
