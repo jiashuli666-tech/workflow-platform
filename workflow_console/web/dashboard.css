@@ -665,3 +665,96 @@
   .dash-invite,
   #dash-cards .dash-card .c-bar i { transition: none; }
 }
+
+/* ============================================================
+   顶栏视觉层（按点点的参考稿收口）
+
+   参考稿顶栏是一张干净的白卡：实底、无半透明、元素各自轻量。
+   当前线上是 style.css 里 72%→50% 的半透明渐变，底下仪表盘的渐变卡
+   会直接透上来——实测 1440×900 下顶栏右侧 (1400,30) 采样是 (95,185,131)，
+   已经是绿卡的颜色，这是「看着不像」的最大单点。
+
+   纪律：这一节只改颜色 / 背景 / 边框 / 阴影。
+   尺寸、内边距、间距一律不动，窄屏断点仍由 dashboard-shell.css 管理。
+   ============================================================ */
+
+/* 1. 顶栏实底化：半透明玻璃 → 实底白卡（暗色同理，用深色实底） */
+html .app .topbar {
+  background: color-mix(in srgb, var(--surface) 97%, var(--bg));
+  border-color: color-mix(in srgb, var(--line) 78%, transparent);
+  box-shadow: 0 1px 2px rgba(16, 22, 36, 0.05), 0 8px 22px rgba(16, 22, 36, 0.045);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-theme="dark"] .app .topbar {
+  background: color-mix(in srgb, var(--surface) 94%, var(--bg));
+  border-color: color-mix(in srgb, var(--line) 90%, transparent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.42), 0 10px 26px rgba(0, 0, 0, 0.3);
+}
+
+/* 2. 品牌方块：参考稿是深色小方块，当前是蓝色实心 */
+.app .topbar .brand-mark {
+  background: var(--text);
+  color: var(--surface);
+}
+
+/* 3. 导航胶囊：参考稿底是浅灰（实测 232,233,235），不是纯白加投影 */
+.app .topbar .top-nav {
+  background: color-mix(in srgb, var(--surface) 90%, var(--text));
+  border-color: color-mix(in srgb, var(--line) 60%, transparent);
+  box-shadow: none;
+}
+
+:root[data-theme="dark"] .app .topbar .top-nav {
+  background: color-mix(in srgb, var(--surface) 84%, var(--bg));
+}
+
+.app .topbar .view-link:hover {
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+}
+
+/* 4. 项目胶囊：保留（切剧必需），但压低视觉重量，别和导航抢 */
+.app .topbar .project-trigger {
+  background: color-mix(in srgb, var(--bg) 72%, var(--surface));
+  border-color: color-mix(in srgb, var(--line) 58%, transparent);
+  box-shadow: none;
+}
+
+.app .topbar .project-trigger:hover,
+.app .topbar .project-trigger[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--bg) 52%, var(--surface));
+  border-color: color-mix(in srgb, var(--line) 82%, transparent);
+}
+
+/* 5. 搜索框：参考稿是浅灰底、描边很淡 */
+.app .topbar .global-search {
+  background: color-mix(in srgb, var(--bg) 84%, var(--surface));
+  border-color: color-mix(in srgb, var(--line) 48%, transparent);
+}
+
+.app .topbar .global-search:focus-within {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+/* 6. 状态区：参考稿是一组独立圆钮，不是一整条白胶囊。
+      padding / border-radius 保持原值，只把外框让出来，避免改变布局高度。 */
+.app .topbar .top-status {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.app .topbar .top-status .top-icon-btn,
+.app .topbar .top-status .viewer-dock-toggle {
+  background: color-mix(in srgb, var(--bg) 62%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  box-shadow: none;
+}
+
+.app .topbar .top-status .top-icon-btn:hover,
+.app .topbar .top-status .viewer-dock-toggle:hover {
+  background: color-mix(in srgb, var(--bg) 38%, var(--surface));
+  border-color: color-mix(in srgb, var(--line) 78%, transparent);
+}
