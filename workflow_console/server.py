@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import queue
+import re
 import socket
 import subprocess
 import sys
@@ -85,6 +86,40 @@ config.ACTION_LOG.touch(exist_ok=True)
 
 def now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+_ASSET_REF_RE = re.compile(
+    r'(?P<attr>href|src)="(?P<file>[^"?:]+\.(?:js|css))\?v=[^"]*"'
+)
+
+
+def index_html_bytes(web: Path | None = None) -> bytes:
+    """把 index.html 里 `?v=` 换成被引用文件的实际时间戳再发出去。
+
+    为什么要在服务端做：`app.js?v=20261201f` 这种版本号靠人手改，改一次忘一次。
+    2026-12-01 就撞上了——`app.js` 已经改到 11:37，页面里还写着前一天的 `?v=`，
+    服务端发的是新文件，浏览器却按旧地址拿缓存，**界面上新卡片一个都没有，
+    而且不报任何错**。同一天 `dashboard.css` 也漏了一次（改到 11:23，
+    `?v=` 还是 20261129a）。
+
+    服务端直接按文件 mtime 生成版本号，就没有「忘了升」这回事；
+    index.html 里原来那些 `?v=` 只当占位符，写什么都无所谓。
+
+    只改写本目录里真实存在的 js/css，外链和接口路径一律不碰。
+    """
+    base = Path(web) if web is not None else WEB
+    raw = (base / "index.html").read_text(encoding="utf-8")
+
+    def stamp(match: "re.Match[str]") -> str:
+        ref = match.group("file")
+        path = base / ref
+        try:
+            version = int(path.stat().st_mtime)
+        except OSError:
+            return match.group(0)  # 文件不存在就原样不动，别把页面改坏
+        return f'{match.group("attr")}="{ref}?v={version}"'
+
+    return _ASSET_REF_RE.sub(stamp, raw).encode("utf-8")
 
 
 def as_bool(value) -> bool:
@@ -941,7 +976,8 @@ class Handler(SimpleHTTPRequestHandler):
         if not self.gate_run_by_query(parsed):
             return
         if parsed.path in {"/", "/index.html"}:
-            body = (WEB / "index.html").read_bytes()
+            # 静态引用的 ?v= 按文件 mtime 现算，见 index_html_bytes()
+            body = index_html_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store, max-age=0")
