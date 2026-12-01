@@ -1156,4 +1156,151 @@ html .app .topbar {
 
 :root[data-theme] .progress-track {
   background: color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+/* ============================================================
+   6. 拉片卡（video_insight）
+
+   stage id 是 video_insight，产物落在 <外部数据根>/09_视频解析/<剧名>/，
+   由 Trae 落执行器、ChatGPT 加结构，样式归这里。
+
+   卡里三块内容：
+   - 三个产物状态：联系表 / 分镜表 v1-v3 / 打斗段
+   - 进度阶段：抽帧 → 解析 → 落盘
+   - 二次确认提示（抽帧耗时长）
+
+   类名已登记到 docs/新工序卡结构契约.md 第 7 节。
+   ============================================================ */
+.video-insight {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 88%, var(--bg));
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.video-insight .vi-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.video-insight .vi-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* 集号 / 产物数量这类附带信息，压低一档，不抢标题 */
+.video-insight .vi-tag {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* --- 三个产物的状态行 --- */
+.video-insight .vi-products {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.video-insight .vi-product {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--line) 62%, transparent);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+/* 状态点：颜色随状态走，形状不动，避免每行高矮不齐 */
+.video-insight .vi-product .vi-ico {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.video-insight .vi-product.is-ready .vi-ico {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 16%, transparent);
+}
+
+.video-insight .vi-product.is-running .vi-ico {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.video-insight .vi-product.is-failed .vi-ico {
+  background: var(--bad);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 18%, transparent);
+}
+
+.video-insight .vi-product .vi-name {
+  font-weight: 600;
+}
+
+.video-insight .vi-product .vi-desc {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* 状态文字靠右，和台账那套对齐方式一致 */
+.video-insight .vi-product .vi-state {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.video-insight .vi-product.is-ready .vi-state { color: var(--ok); }
+.video-insight .vi-product.is-running .vi-state { color: var(--accent); }
+.video-insight .vi-product.is-failed .vi-state { color: var(--bad); }
+
+/* --- 进度阶段：抽帧 → 解析 → 落盘 --- */
+.video-insight .vi-stages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.video-insight .vi-stage {
+  padding: 2px 8px;
+  border-radius: var(--radius-full, 999px);
+  background: color-mix(in srgb, var(--line) 42%, transparent);
+}
+
+.video-insight .vi-stage.is-active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.video-insight .vi-stage.is-done {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok);
+}
+
+.video-insight .vi-stage-sep {
+  color: color-mix(in srgb, var(--muted) 70%, transparent);
+}
+
+/* 二次确认提示：抽帧耗时长，点之前必须让人看见 */
+.video-insight .vi-note {
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--warn);
 } 
