@@ -12281,6 +12281,9 @@ $("chat-input").addEventListener("input", (event) => {
   const input = event.target;
   input.style.height = "24px";
   input.style.height = `${Math.min(input.scrollHeight, 140)}px`;
+  // 输入框长高后要立刻重算底部留白：--dash-composer-space 只会在
+  // renderAll / resize 时更新，敲字时没人通知它，卡片会被抬高的输入条压住。
+  syncComposerOffset();
 });
 
 $("chat-input").addEventListener("keydown", (event) => {
