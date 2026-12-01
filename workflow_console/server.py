@@ -122,6 +122,19 @@ def index_html_bytes(web: Path | None = None) -> bytes:
     return _ASSET_REF_RE.sub(stamp, raw).encode("utf-8")
 
 
+def pipeline_run_id(payload: dict) -> str:
+    """从请求体里取流水线 id，取不到就返回空串。
+
+    `payload.get("id", "")` 只在**键不存在**时给默认值；前端传 `"id": null`
+    时拿到的是 None，一路走到 `RUNS_ROOT / None` 就是 500 堆栈
+    （2026-12-01 Grok 以新同事身份点出来的：`{"id":null,"stage":"highlight"}`
+    返回 500 `unsupported operand type(s) for /: 'WindowsPath' and 'NoneType'`）。
+    这类空值必须在入口归一化，不能靠每个调用方各写一遍 `or ""`。
+    """
+    value = payload.get("id") if isinstance(payload, dict) else None
+    return str(value).strip() if value is not None else ""
+
+
 def as_bool(value) -> bool:
     """把接口传来的各种"真值"统一成 bool。
 
@@ -2187,9 +2200,13 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/pipeline/manual":
             try:
                 payload = self.read_json_body()
+                run_id = pipeline_run_id(payload)
+                if not run_id:
+                    self.send_json({"ok": False, "error": "缺少流水线 id"}, 400)
+                    return
                 self.send_json(
                     pipeline.set_manual_stage(
-                        payload.get("id", ""),
+                        run_id,
                         payload.get("stage", ""),
                         payload.get("status", "done"),
                         payload.get("note", ""),
@@ -2324,6 +2341,12 @@ class Handler(SimpleHTTPRequestHandler):
             # 执行成功也不会自动标记完成，要人看过报告后走 /api/pipeline/manual。
             try:
                 payload = self.read_json_body()
+                run_id = pipeline_run_id(payload)
+                if not run_id:
+                    # `"id": null` 以前会一路走到 RUNS_ROOT / None，抛 500 堆栈。
+                    # 缺 id 是请求的问题，400 + 一句人话，别让前端去猜堆栈。
+                    self.send_json({"ok": False, "error": "缺少流水线 id"}, 400)
+                    return
                 # 白名单：只有这些键会转给执行器，其余一律丢掉。
                 # 注意 output 不在里面 —— 那是「往任意路径写文件」，
                 # 不能由界面直接触发；要落盘请走执行器自己的默认位置。
@@ -2355,7 +2378,7 @@ class Handler(SimpleHTTPRequestHandler):
                     if flag in options:
                         options[flag] = as_bool(options[flag])
                 result = pipeline.run_manual_stage(
-                    payload.get("id", ""),
+                    run_id,
                     payload.get("stage", ""),
                     **options,
                 )

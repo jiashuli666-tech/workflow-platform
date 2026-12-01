@@ -52,6 +52,10 @@ RUN_PATTERNS = (
     r'query\.get\(\s*["\']id["\']\s*\)',       # ?id=<run_id>
     r'payload\.get\(\s*["\']id["\']',
     r'payload\.get\(\s*["\']run_id["\']',
+    # 归一化函数：server.pipeline_run_id(payload) 取的就是 run id，
+    # 只是把「缺键 / null / 空白」统一成空串。少了这条，改成调函数的接口
+    # 会被扫成「不带 id」而漏出闸门检查（本意不是放宽，是别漏看）。
+    r'pipeline_run_id\(\s*payload\s*\)',
 )
 PROJECT_PATTERNS = (
     r'payload\.get\(\s*["\']project_id["\']',

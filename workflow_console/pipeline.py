@@ -195,6 +195,10 @@ def _state_path(run_id: str) -> Path:
 
 
 def _load(run_id: str) -> dict | None:
+    # 空 id / None 直接当「没有这条流水线」，不要走到 RUNS_ROOT / None 抛 TypeError。
+    # 2026-12-01 Grok 验收时用 {"id": null} 打卡片，这里是 500 堆栈的最后一道出口。
+    if not isinstance(run_id, str) or not run_id.strip():
+        return None
     return _STATE_STORE.read(_state_path(run_id))
 
 
@@ -246,6 +250,9 @@ def _clear_progress(run_id: str) -> None:
 
 
 def read_progress(run_id: str) -> dict:
+    if not isinstance(run_id, str) or not run_id.strip():
+        # 同 _load：空 id 直接当「没有这条流水线」，不要拼路径
+        return {"ok": False, "error": "流水线不存在"}
     if not _run_dir(run_id).exists():
         return {"ok": False, "error": "流水线不存在"}
     batch = read_storyboard_batch(run_id).get("batch") or {}
