@@ -214,11 +214,22 @@ class CheckTests(Base):
 
 
 class FakeHandler:
-    def __init__(self):
+    """假 handler：send_json 记账，check_any_access 默认放行。"""
+
+    def __init__(self, allow=True):
         self.calls = []
+        self.allow = allow
+        self.gated = []
 
     def send_json(self, payload, status=200):
         self.calls.append((status, payload))
+
+    def check_any_access(self, ident, write=False):
+        self.gated.append((ident, write))
+        if self.allow:
+            return True
+        self.send_json({"ok": False, "error": "无权访问该项目"}, 403)
+        return False
 
 
 class MultiRootTests(unittest.TestCase):
@@ -350,6 +361,15 @@ class RouteTests(Base):
         status, payload = handler.calls[0]
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
+
+    def test_subtitle_route_is_gated_by_project(self):
+        """字幕台账也要过项目闸：不许靠猜 run_id 读别人的剧。"""
+        handler = FakeHandler(allow=False)
+        subtitles_api.handle_get(
+            handler, urlparse("/api/subtitles/summary?project=别人家的run")
+        )
+        self.assertEqual(handler.gated, [("别人家的run", False)])
+        self.assertEqual(handler.calls[0][0], 403)
 
     def test_check_route_rejects_non_numeric_idx(self):
         handler = FakeHandler()

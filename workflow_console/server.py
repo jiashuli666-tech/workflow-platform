@@ -37,6 +37,7 @@ import build_info
 import capabilities
 import client_package
 import config
+import data_export_api
 import direct_invites
 import documents
 import device_scan
@@ -985,6 +986,10 @@ class Handler(SimpleHTTPRequestHandler):
         # 字幕检测 / 台账汇总：只读，读的是外部台账，和 run 状态无关。
         # 同样必须在 require_cloud_auth 之后——台账里带剧名和进度，不给未登录看。
         if subtitles_api.handle_get(self, parsed):
+            return
+        # 数据导出（成本台账）：只读，读的是 run state 和成片目录。
+        # 同样在 require_cloud_auth 之后——台账里有剧名、集数和成本。
+        if data_export_api.handle_get(self, parsed):
             return
         if not self.gate_run_by_query(parsed):
             return

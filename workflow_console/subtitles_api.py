@@ -630,6 +630,13 @@ def handle_get(handler, parsed) -> bool:
     params = parse_qs(parsed.query)
     project = (params.get("project") or [""])[0].strip()
 
+    # 项目闸单独判一次：本模块挂在 gate_run_by_query 之前，而那个闸只认 `id=`。
+    # 不判的话，猜到一个别人的 run_id 就能读那部剧的字幕台账。
+    # 传进来的是剧名时 check_any_access 会返回 True（它认不出就不是 run/项目），
+    # 那种情况按剧名读的是全局台账，不涉及某个人的私有项目。
+    if project and not handler.check_any_access(project):
+        return True  # check_any_access 已经发出 403/404
+
     if parsed.path == "/api/subtitles/summary":
         try:
             handler.send_json(summary(
