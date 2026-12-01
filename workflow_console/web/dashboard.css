@@ -865,7 +865,7 @@ html .app .topbar {
    不能和普通结论行同色——否则「点了没反应」又回来了。 */
 .executor-result .executor-line.bad {
   color: var(--bad);
-  font-weight: 550;
+  font-weight: 600;
 }
 
 /* 5. 工序卡按钮行：「自动执行」与「标记完成」并排，高度和圆角统一。
