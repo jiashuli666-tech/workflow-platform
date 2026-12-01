@@ -91,3 +91,6 @@ desktop.ini
 .release_flow.lock
 workflow_console/data/project_members.json.bak
 workflow_console/data/project_members.json.lock
+
+# 提示词版本台账（运行时数据，不进安装包）
+workflow_console/data/prompt_versions/
