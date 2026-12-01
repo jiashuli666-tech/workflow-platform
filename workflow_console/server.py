@@ -46,6 +46,7 @@ import pipeline
 import project_org
 import projects
 import prompt_versions
+import subtitles_api
 import voice_workbench
 import video_qc
 import wechat_share
@@ -932,6 +933,10 @@ class Handler(SimpleHTTPRequestHandler):
         # 提示词版本管理：路由在模块里，这里只做分发。
         # 必须放在 require_cloud_auth 之后，否则未登录也能读版本历史。
         if prompt_versions.handle_get(self, parsed):
+            return
+        # 字幕检测 / 台账汇总：只读，读的是外部台账，和 run 状态无关。
+        # 同样必须在 require_cloud_auth 之后——台账里带剧名和进度，不给未登录看。
+        if subtitles_api.handle_get(self, parsed):
             return
         if not self.gate_run_by_query(parsed):
             return

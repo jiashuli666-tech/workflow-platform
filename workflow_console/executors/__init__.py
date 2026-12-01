@@ -65,6 +65,8 @@ from . import import_assets as _import_assets  # noqa: E402,F401
 from . import voice as _voice  # noqa: E402,F401
 from . import output_check as _output_check  # noqa: E402,F401
 from . import highlight as _highlight  # noqa: E402,F401
+from . import asset_gen as _asset_gen  # noqa: E402,F401
+from . import previz as _previz  # noqa: E402,F401
 
 __all__ = [
     "register", "has", "stages", "run", "RunContext",

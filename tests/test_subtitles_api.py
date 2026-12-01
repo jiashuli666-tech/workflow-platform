@@ -1,0 +1,217 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""subtitles_api 的定位与接口用例。
+
+只测「找文件 + 交给 subtitle_tools」这一层，判定逻辑本身在 test_subtitle_tools.py。
+全部在临时目录里跑：`WORKFLOW_SUBTITLE_ROOTS` 设了就只认它，不会碰到真实的
+漫剧流水线台账，也不会读生产 projects.json。
+
+运行：
+    py -3.12 -m unittest tests.test_subtitles_api -v
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from urllib.parse import urlparse
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "workflow_console"))
+
+import config  # noqa: E402
+import subtitles_api  # noqa: E402
+
+_ORIGINAL_ROOTS_ENV = os.environ.get("WORKFLOW_SUBTITLE_ROOTS")
+_ORIGINAL_PROJECTS_FILE = config.PROJECTS_FILE
+_ORIGINAL_API_PROJECTS_FILE = subtitles_api.PROJECTS_FILE
+
+
+def setUpModule():
+    """沙盒：根目录钉到临时目录，projects.json 也换成空的临时文件。
+
+    这段必须在任何用例之前执行——第一行就隔离，不许「先写逻辑后补」。
+    """
+    global _TMP
+    _TMP = tempfile.TemporaryDirectory()
+    root = Path(_TMP.name) / "漫剧流水线"
+    (root / "07_数据表格").mkdir(parents=True)
+    (root / "_备份").mkdir(parents=True)
+    (root / "04_成片").mkdir(parents=True)
+
+    os.environ["WORKFLOW_SUBTITLE_ROOTS"] = str(root)
+    fake_projects = Path(_TMP.name) / "projects.json"
+    fake_projects.write_text("[]", encoding="utf-8")
+    config.PROJECTS_FILE = str(fake_projects)
+    # 使用方模块的变量也要改：只改 config 常量是无效重定向（守卫会拦）
+    subtitles_api.PROJECTS_FILE = fake_projects
+
+    # 当场断言：隔离没生效就直接炸，而不是悄悄写到生产
+    roots = subtitles_api.data_roots()
+    assert roots == [root.resolve()], f"字幕接口根目录没有隔离到临时目录：{roots}"
+    assert str(config.PROJECTS_FILE).startswith(_TMP.name), "projects.json 没换到临时目录"
+    assert str(subtitles_api.PROJECTS_FILE).startswith(_TMP.name),         "subtitles_api 读的 projects.json 没换到临时目录"
+
+
+def tearDownModule():
+    if _ORIGINAL_ROOTS_ENV is None:
+        os.environ.pop("WORKFLOW_SUBTITLE_ROOTS", None)
+    else:
+        os.environ["WORKFLOW_SUBTITLE_ROOTS"] = _ORIGINAL_ROOTS_ENV
+    config.PROJECTS_FILE = _ORIGINAL_PROJECTS_FILE
+    subtitles_api.PROJECTS_FILE = _ORIGINAL_API_PROJECTS_FILE
+    _TMP.cleanup()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        # 每个用例一棵独立的树：否则前一个用例写的台账会被后一个看见，
+        # 「什么都没找到」那条就永远绿不了（第一版就是这么假绿的）。
+        self.play = Path(tempfile.mkdtemp(dir=_TMP.name, prefix="case_"))
+        self.root = self.play / "漫剧流水线"
+        for sub in ("07_数据表格", "_备份", "04_成片"):
+            (self.root / sub).mkdir(parents=True)
+        os.environ["WORKFLOW_SUBTITLE_ROOTS"] = str(self.root)
+        self.assertEqual(subtitles_api.data_roots(), [self.root.resolve()])
+
+    def write_ledger(self, name="去字幕_421_任务台账.json", items=None):
+        path = self.root / "07_数据表格" / name
+        items = items or {"1": {"status": "pulled"}, "2": {"status": "submitted"}}
+        path.write_text(json.dumps({"items": items}, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def write_csv(self, name="421_去字幕_对账_20261119.csv", rows=None):
+        path = self.root / "07_数据表格" / name
+        rows = rows or [
+            "集,idx,分镜,源task_id,去字幕task_id,提交时间,状态,原片MB,去字幕MB,是否真的抹了字",
+            "第1集,1,st1,t1,r1,2026-11-19,succeeded,10,9,是",
+            "第3集,3,st3,t3,r3,2026-11-19,submitted,10,10,否",
+        ]
+        path.write_text("\n".join(rows) + "\n", encoding="utf-8-sig")
+        return path
+
+
+class SummaryTests(Base):
+    def test_summary_reads_ledger_and_csv(self):
+        self.write_ledger()
+        self.write_csv()
+        data = subtitles_api.summary("被逼下乡")
+        self.assertTrue(data["ok"], data)
+        # 台账 2 条 + 对账 2 条 → 1、2、3 三集
+        self.assertEqual(data["total"], 3)
+        self.assertEqual(data["done"], 1)       # idx1 对账「是」
+        self.assertEqual(data["sources"]["ledger_rows"], 2)
+        self.assertEqual(data["sources"]["csv_rows"], 2)
+        self.assertIn("421", data["sources"]["ledger"])
+
+    def test_summary_without_files_reports_where_it_looked(self):
+        # 只有空目录，什么都没写
+        data = subtitles_api.summary("不存在的剧")
+        self.assertFalse(data["ok"])
+        self.assertIn("没有找到字幕台账或对账表", data["error"])
+        self.assertIn(str(self.root), data["error"])
+
+    def test_summary_only_ledger_still_works(self):
+        self.write_ledger()
+        data = subtitles_api.summary("被逼下乡")
+        self.assertTrue(data["ok"], data)
+        self.assertEqual(data["total"], 2)
+        self.assertEqual(data["sources"]["csv"], "")
+
+    def test_explicit_ledger_outside_roots_is_refused(self):
+        outside = Path(_TMP.name) / "别处" / "去字幕_9_任务台账.json"
+        outside.parent.mkdir(parents=True, exist_ok=True)
+        outside.write_text('{"items":{}}', encoding="utf-8")
+        data = subtitles_api.summary("被逼下乡", ledger_path=str(outside))
+        self.assertFalse(data["ok"])
+        self.assertIn("不在允许的目录里", data["error"])
+
+    def test_candidates_listed_when_multiple(self):
+        self.write_ledger("去字幕_421_任务台账.json")
+        self.write_ledger("去字幕_520_任务台账.json")
+        data = subtitles_api.summary("被逼下乡")
+        self.assertTrue(data["ok"], data)
+        self.assertEqual(len(data["candidates"]["ledger"]), 2)
+
+
+class CheckTests(Base):
+    def test_bad_idx(self):
+        data = subtitles_api.check("被逼下乡", 0)
+        self.assertFalse(data["ok"])
+        self.assertIn("集号", data["error"])
+
+    def test_video_not_found_names_the_convention(self):
+        data = subtitles_api.check("没有这部剧", 7)
+        self.assertFalse(data["ok"])
+        self.assertIn("<集号>.mp4", data["error"])
+
+    def test_find_video_by_episode_number(self):
+        drama = "退婚还想让本小姐当妾_第一季"
+        base = self.root / "04_成片" / drama / "成片"
+        base.mkdir(parents=True, exist_ok=True)
+        video = base / "12.mp4"
+        video.write_bytes(b"\x00" * 16)
+        found = subtitles_api.find_video(drama, 12)
+        self.assertIsNotNone(found)
+        self.assertEqual(found.name, "12.mp4")
+
+    def test_explicit_video_outside_roots_refused(self):
+        outside = Path(_TMP.name) / "别处.mp4"
+        outside.write_bytes(b"\x00")
+        data = subtitles_api.check("被逼下乡", 1, video_path=str(outside))
+        self.assertFalse(data["ok"])
+        self.assertIn("不在允许的目录里", data["error"])
+
+    def test_check_states_video_missing_clearly(self):
+        outside_missing = self.root / "04_成片" / "被逼下乡" / "成片" / "99.mp4"
+        data = subtitles_api.check("被逼下乡", 99, video_path=str(outside_missing))
+        self.assertFalse(data["ok"])
+        self.assertIn("视频不存在", data["error"])
+
+
+class FakeHandler:
+    def __init__(self):
+        self.calls = []
+
+    def send_json(self, payload, status=200):
+        self.calls.append((status, payload))
+
+
+class RouteTests(Base):
+    def test_unknown_subtitles_path_is_404(self):
+        handler = FakeHandler()
+        handled = subtitles_api.handle_get(handler, urlparse("/api/subtitles/nope"))
+        self.assertTrue(handled)
+        self.assertEqual(handler.calls[0][0], 404)
+
+    def test_non_subtitles_path_not_handled(self):
+        handler = FakeHandler()
+        self.assertFalse(subtitles_api.handle_get(handler, urlparse("/api/health")))
+        self.assertEqual(handler.calls, [])
+
+    def test_summary_route(self):
+        self.write_ledger()
+        handler = FakeHandler()
+        handled = subtitles_api.handle_get(
+            handler, urlparse("/api/subtitles/summary?project=beibi")
+        )
+        self.assertTrue(handled)
+        status, payload = handler.calls[0]
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+
+    def test_check_route_rejects_non_numeric_idx(self):
+        handler = FakeHandler()
+        subtitles_api.handle_get(
+            handler, urlparse("/api/subtitles/check?project=beibi&idx=abc")
+        )
+        status, payload = handler.calls[0]
+        self.assertEqual(status, 400)
+        self.assertFalse(payload["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()
