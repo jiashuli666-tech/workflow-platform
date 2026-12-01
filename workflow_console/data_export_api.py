@@ -28,9 +28,16 @@ from urllib.parse import parse_qs
 
 import data_export
 
-# 已实现的导出类型。加了新类型在这里登记，同时补 use：前端按 kind 渲染
+# 已实现的导出类型。加了新类型在这里登记（值写成给用户看的说明）
 KINDS = {
     "cost": "单剧成本台账（明细 13 列）",
+}
+
+# 还没实现、但已经定好名字的类型：明确报「未实现」而不是「不认识」。
+# 豆包做汇总层时，把 cost_month 从这里删掉、加进 KINDS 再补一个分支就行，
+# 不用改 handle_get，也不用改前端的错误处理。
+PENDING_KINDS = {
+    "cost_month": "聚合表（多月多剧）由汇总层提供，等豆包落地",
 }
 
 
@@ -42,11 +49,11 @@ def export_payload(project: str, kind: str = "cost") -> dict:
     if not project:
         return {"ok": False, "error": "缺少流水线 id", "status": 400}
 
-    if kind == "cost_month":
+    if kind in PENDING_KINDS:
         return {
             "ok": False,
             "status": 400,
-            "error": "聚合表（多月多剧）还没实现，目前只支持单剧明细：kind=cost",
+            "error": f"{PENDING_KINDS[kind]}；目前可用：kind=cost",
         }
     if kind not in KINDS:
         return {

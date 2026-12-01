@@ -101,7 +101,8 @@ class PayloadTests(unittest.TestCase):
         result = data_export_api.export_payload("run_1", "cost_month")
         self.assertFalse(result["ok"])
         self.assertEqual(result["status"], 400)
-        self.assertIn("还没实现", result["error"])
+        self.assertIn("汇总层", result["error"])
+        self.assertIn("kind=cost", result["error"])
 
     def test_success_shape(self):
         with mock.patch("data_export.build", return_value=_report()) as build, \
