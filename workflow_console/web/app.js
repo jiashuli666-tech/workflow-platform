@@ -128,6 +128,7 @@ const state = {
   coverDraft: {},
   highlightDraft: {},
   subtitleSummary: null,
+  subtitleFailure: null,
   subtitleBusy: false,
   subtitleError: "",
   subtitleLoadedFor: null,
@@ -7385,18 +7386,29 @@ async function loadSubtitleSummary() {
   if (!runId || state.subtitleBusy) return;
   state.subtitleBusy = true;
   state.subtitleError = "";
+  state.subtitleFailure = null;
   renderAll();
   try {
     const data = await apiJson(
       `/api/subtitles/summary?project=${encodeURIComponent(runId)}`
     );
     if (runId !== state.runId) return;
-    if (!data?.ok) throw new Error(data?.error || "读取字幕台账失败");
+    if (!data?.ok) {
+      state.subtitleSummary = null;
+      state.subtitleFailure = {
+        error: data?.error || "读取字幕台账失败",
+        candidates: data?.candidates || null,
+      };
+      state.subtitleLoadedFor = runId;
+      return;
+    }
     state.subtitleSummary = data;
+    state.subtitleFailure = null;
     state.subtitleLoadedFor = runId;
   } catch (error) {
     if (runId !== state.runId) return;
     state.subtitleSummary = null;
+    state.subtitleFailure = { error: error.message, candidates: null };
     state.subtitleLoadedFor = runId;
     state.subtitleError = error.message;
   } finally {
@@ -7432,6 +7444,7 @@ async function checkSubtitleEpisode() {
 function subtitleCard(stage, status, detail) {
   const fresh = state.subtitleLoadedFor === state.runId;
   const data = fresh ? state.subtitleSummary : null;
+  const failure = fresh ? state.subtitleFailure : null;
   const busy = state.subtitleBusy;
   if (!fresh && !busy) scheduleSubtitleSummary();
   const items = Array.isArray(data?.items) ? data.items : [];
@@ -7456,10 +7469,22 @@ function subtitleCard(stage, status, detail) {
         data.sources.csv ? data.sources.csv.split(/[\\/]/).pop() : "未找到"
       )}（${data.sources.csv_rows} 条）</div>`
     : "";
+  const candidateList = failure?.candidates
+    ? [
+        ...(failure.candidates.ledger || []),
+        ...(failure.candidates.csv || []),
+      ].slice(0, 4)
+    : [];
   const body = busy
     ? `<div class="executor-line">正在读取字幕台账…</div>`
-    : state.subtitleError
-      ? `<div class="executor-line bad">${escapeHtml(state.subtitleError)}</div>`
+    : failure
+      ? `<div class="executor-line bad">${escapeHtml(failure.error)}</div>${
+          candidateList.length
+            ? `<div class="executor-line">搜到的候选：${candidateList
+                .map((p) => escapeHtml(String(p).split(/[\\/]/).pop()))
+                .join("；")}</div>`
+            : ""
+        }`
       : data
         ? `<div class="subtitle-ledger">${rows}</div>${more}${sources}`
         : `<div class="executor-line">打开后自动读取台账。</div>`;
