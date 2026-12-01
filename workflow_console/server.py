@@ -551,11 +551,20 @@ class Handler(SimpleHTTPRequestHandler):
         }
 
     def require_cloud_auth(self, parsed) -> bool:
-        if not config.REQUIRE_AUTH:
-            return True
         path = parsed.path
         if not path.startswith("/api/"):
             return True
+        # 关掉强制鉴权（WORKFLOW_REQUIRE_AUTH=0）时，只放行**真正直连的本机回环**。
+        # 经过 frp / nginx / cloudflared / Tailscale funnel 的请求，
+        # resolve_client_source() 会返回 proxy:* —— 即使服务只听 127.0.0.1，
+        # 这些请求也必须登录。否则「本机单人用」的配置一旦被隧道暴露，
+        # 等于对全网开放读写（2026-12-01 回归时发现）。
+        if not config.REQUIRE_AUTH:
+            source = accounts.resolve_client_source(
+                self.client_address[0], self.headers
+            )
+            if not str(source).startswith("proxy:"):
+                return True
         if path in {
             "/api/health",
             "/api/cloud/status",

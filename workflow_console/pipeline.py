@@ -11108,25 +11108,35 @@ def _episode_label(value) -> str | None:
     return text.zfill(2) if text.isdigit() else text
 
 
-def _dashboard_activity(events: list) -> list[dict]:
+def _dashboard_activity(events: list, limit: int = 8) -> list[dict]:
     """首页「最近动态」只留展示用得上的字段。
 
     原始 event 里带 stdout、嵌套的用户对象（含账号名）等，首页一行字用不到，
     一次 8 条会把响应撑大，也把别处的数据顺手送到前端。
+
+    **过滤顺序很重要**：先剔掉聊天记录，再取最后 N 条。
+    2026-12-01 回归发现：原来是「先取最后 8 条、再由前端滤 chat」，
+    某部剧最近一直在聊天（最后 8 条全是 chat），前端滤完一条不剩，
+    界面显示「本轮还没有新的工序动态」——而状态里其实有 219 条工序动态。
+    先切后滤 = 真实动态永远看不到，这是 bug 不是设计。
     """
     rows = []
-    for event in events[-8:]:
+    for event in events:
         if not isinstance(event, dict):
+            continue
+        kind = str(event.get("kind") or "").strip()
+        if kind in {"chat", ""}:
+            # 聊天（以及没有 kind 的旧记录）不上首页；跟前端过滤口径保持一致
             continue
         rows.append(
             {
                 "at": event.get("at") or "",
                 "text": event.get("text") or "",
                 "stage": event.get("stage"),
-                "kind": event.get("kind") or "",
+                "kind": kind,
             }
         )
-    return rows
+    return rows[-limit:]
 
 
 def dashboard(run_id: str) -> dict:
