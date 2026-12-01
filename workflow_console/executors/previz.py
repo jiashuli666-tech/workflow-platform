@@ -35,7 +35,11 @@ def run(ctx: RunContext) -> dict:
 
     import pipeline
 
-    available = pipeline._episode_numbers(ctx.state)
+    try:
+        available = pipeline._episode_numbers(ctx.state)
+    except Exception as exc:
+        # 分集目录没配或读不了：报清楚是「读不到分集」，别让它变成内部错误
+        return fail(f"读不出本剧的分集目录（{type(exc).__name__}: {exc}）")
     selected = [ep for ep in episodes if ep in available] if episodes else available
     if not selected:
         return fail(
