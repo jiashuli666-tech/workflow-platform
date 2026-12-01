@@ -144,7 +144,7 @@ class DataExportTest(unittest.TestCase):
         self.assertIsNone(row["平均日产量(分/天)"])
         self.assertTrue(any("读不出时长" in w for w in report["warnings"]))
 
-    def test_duration_and_daily_output_computed_from_real_seconds(self):
+    def test_duration_and_minutes_computed_from_real_seconds(self):
         (self.deliver / "成片").mkdir()
         for name in ("1.mp4", "2.mp4"):
             (self.deliver / "成片" / name).write_bytes(b"x")
@@ -154,10 +154,49 @@ class DataExportTest(unittest.TestCase):
             report = data_export.build(run_id)
         row = report["cost_rows"][0]
         self.assertEqual(row["换算(分钟)"], 20.0)
-        self.assertEqual(row["时长(分.秒)"], "20")   # 20 分 0 秒
-        self.assertEqual(row["天数"], 5)              # 2026-01-01 ~ 2026-01-05
-        self.assertEqual(row["平均日产量(分/天)"], 4.0)
+        self.assertEqual(row["时长(分.秒)"], "20.00")   # 20 分 0 秒，秒位补两位
         self.assertEqual(len(report["episodes"]), 2)
+
+    def test_days_and_daily_output_are_never_guessed(self):
+        """天数/制作周期/平均日产量没有数据来源，必须一律 None。
+
+        不能拿 created_at→updated_at 推：updated_at 会被聊天和确认工序刷新，
+        推出来的是「机器活跃了几天」，不是剪辑工期。
+        """
+        (self.deliver / "成片").mkdir()
+        (self.deliver / "成片" / "1.mp4").write_bytes(b"x")
+        run_id, _ = self._write_run()
+        with mock.patch.object(data_export, "duration_seconds", return_value=600.0):
+            report = data_export.build(run_id)
+        row = report["cost_rows"][0]
+        self.assertIsNone(row["天数"])
+        self.assertIsNone(row["制作周期"])
+        self.assertIsNone(row["平均日产量(分/天)"])
+        for key in ("天数", "制作周期", "平均日产量(分/天)"):
+            self.assertIn(key, report["unavailable"])
+
+    def test_updated_at_does_not_change_any_exported_number(self):
+        """在剧里聊一句天（updated_at 变），导出的数字一个都不能变。"""
+        (self.deliver / "成片").mkdir()
+        (self.deliver / "成片" / "1.mp4").write_bytes(b"x")
+        run_id, _ = self._write_run()
+        with mock.patch.object(data_export, "duration_seconds", return_value=600.0):
+            before = data_export.build(run_id)["cost_rows"][0]
+
+        # 模拟「后来有人在剧里说了很多话」，updated_at 被推后
+        self._write_run(updated_at="2026-02-20T23:59:00+08:00")
+        with mock.patch.object(data_export, "duration_seconds", return_value=600.0):
+            after = data_export.build(run_id)["cost_rows"][0]
+
+        self.assertEqual(before, after, "updated_at 变了不应该影响任何导出数字")
+
+    def test_duration_text_pads_seconds_to_two_digits(self):
+        """duration-rule-v1：15 分 30 秒必须写 15.30，不能写 15.3。"""
+        self.assertEqual(data_export._fmt_mmss(930.0), "15.30")
+        self.assertEqual(data_export._fmt_mmss(1404.0), "23.24")
+        self.assertEqual(data_export._fmt_mmss(600.0), "10.00")
+        # 四舍五入到 60 秒要进位，不能出现 14.60
+        self.assertEqual(data_export._fmt_mmss(899.7), "15.00")
 
     def test_partial_sampling_is_declared_not_silent(self):
         """成片超过上限时只量前 N 个，且必须显式标注「非全剧合计」。"""
@@ -172,7 +211,8 @@ class DataExportTest(unittest.TestCase):
         row = report["cost_rows"][0]
         self.assertEqual(len(report["episodes"]), 2)
         self.assertTrue(any("只量了前 2 个" in w for w in report["warnings"]))
-        self.assertIn("非全剧合计", row["备注"] or "")
+        self.assertIn("非全剧合计", report["sample_note"])
+        self.assertIsNone(row["备注"], "备注是人工业务字段，不能被采样说明占用")
 
     def test_sampling_picks_lowest_episodes_not_lexicographic(self):
         """100.mp4 不能排到 2.mp4 前面——采样必须是真正靠前的集。"""
