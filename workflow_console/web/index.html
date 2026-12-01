@@ -17,18 +17,25 @@
   </script>
   <link rel="stylesheet" href="style.css?v=20261127k">
   <link rel="stylesheet" href="invite-widget.css?v=20261127a">
-  <link rel="stylesheet" href="dashboard-shell.css?v=20261129a">
+  <link rel="stylesheet" href="dashboard-shell.css?v=20261201a">
   <link rel="stylesheet" href="dashboard.css?v=20261129a">
 </head>
 <body>
   <div class="app">
     <header class="topbar">
       <div class="top-left">
-        <button id="toggle-sidebar" class="workbench" type="button">工作台</button>
-        <nav id="view-switch" class="view-switch" role="tablist" aria-label="视图切换">
-          <button id="view-tab-dashboard" class="view-tab is-active" type="button" role="tab" aria-selected="true" data-view="dashboard">仪表盘</button>
-          <button id="view-tab-workflow" class="view-tab" type="button" role="tab" aria-selected="false" data-view="workflow">工序</button>
-        </nav>
+        <button id="toggle-sidebar" class="workbench" type="button" title="展开 / 收起左侧工序栏"><span class="brand-mark" aria-hidden="true">W</span><span class="brand-name">工作台</span></button>
+        <div class="top-nav">
+          <nav id="view-switch" class="view-switch" role="tablist" aria-label="视图切换">
+            <button id="view-tab-dashboard" class="view-tab is-active" type="button" role="tab" aria-selected="true" data-view="dashboard">仪表盘</button>
+            <button id="view-tab-workflow" class="view-tab" type="button" role="tab" aria-selected="false" data-view="workflow">工序</button>
+          </nav>
+          <nav class="view-links" aria-label="快捷入口">
+            <button id="view-tab-assets" class="view-link" type="button" data-route-action="assets">资产库</button>
+            <button id="view-tab-storyboard" class="view-link" type="button" data-route-action="storyboard">分镜</button>
+            <button id="view-tab-members" class="view-link" type="button" data-route-action="members">成员</button>
+          </nav>
+        </div>
       </div>
 
       <div class="drama-center">
@@ -57,57 +64,65 @@
       </div>
 
       <div class="top-actions">
-        <button id="open-asset-gen" class="top-text" type="button">资产库</button>
-        <div class="activity-wrap">
-          <button id="agent-trigger" class="top-text activity-trigger" type="button" aria-label="打开子智能体列表">
-            <span class="activity-chip" title="正在执行的子智能体">
-              <span class="activity-icon">◈</span><b id="agent-count">0</b><span class="activity-label">个子智能体</span>
-            </span>
-          </button>
-          <div id="agent-popover" class="agent-popover hidden">
-            <div class="agent-popover-head">
-              <span>子智能体 · 实时进度</span>
-              <span id="agent-popover-count" class="agent-popover-count">0 个运行中</span>
-            </div>
-            <div id="agent-popover-list" class="agent-popover-list"></div>
-            <div class="agent-popover-foot">
-              <button id="agent-popover-all" class="mini-btn" type="button">查看全部任务</button>
+        <div class="global-search" role="search">
+          <span class="global-search-icon" aria-hidden="true">⌕</span>
+          <input id="global-search-input" type="search" autocomplete="off" placeholder="搜索项目、剧集或成员…" aria-label="搜索项目、成员、工序">
+          <kbd>Ctrl K</kbd>
+          <div id="global-search-results" class="global-search-results hidden" role="listbox"></div>
+        </div>
+        <div class="top-status">
+          <div class="activity-wrap">
+            <button id="agent-trigger" class="top-icon-btn activity-trigger" type="button" aria-label="打开子智能体列表" title="子智能体">
+              <span class="activity-chip" title="正在执行的子智能体">
+                <span class="activity-icon">▧</span><b id="agent-count">0</b><span class="activity-label">个子智能体</span>
+              </span>
+            </button>
+            <div id="agent-popover" class="agent-popover hidden">
+              <div class="agent-popover-head">
+                <span>子智能体 · 实时进度</span>
+                <span id="agent-popover-count" class="agent-popover-count">0 个运行中</span>
+              </div>
+              <div id="agent-popover-list" class="agent-popover-list"></div>
+              <div class="agent-popover-foot">
+                <button id="agent-popover-all" class="mini-btn" type="button">查看全部任务</button>
+              </div>
             </div>
           </div>
-        </div>
-        <button id="task-trigger" class="top-text activity-trigger" type="button" aria-label="打开后台任务">
-          <span class="activity-chip" title="正在执行的后台任务">
-            <span class="activity-icon">▤</span><b id="task-count">0</b><span class="activity-label">个后台任务</span>
-          </span>
-        </button>
-        <button id="prompt-library" class="top-text" type="button">提示词</button>
-        <button id="style-anchor" class="top-text" type="button">风格</button>
-        <button id="toggle-viewer" class="viewer-dock-toggle" type="button"
-                aria-label="展开或收起文件面板" aria-pressed="false"
-                title="展开 / 收起文件面板">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="3.5" y="5.5" width="17" height="13" rx="2.6"></rect>
-            <path d="M16.2 5.5v13"></path>
-          </svg>
-        </button>
-        <button id="add-project" class="top-text" type="button">添加项目</button>
-        <button id="theme-toggle" class="top-text theme-toggle" type="button" aria-label="切换深色或浅色模式">
-          <span id="theme-icon">☾</span>
-          <span id="theme-label">深色</span>
-        </button>
-        <button id="profile" class="avatar" type="button" aria-label="个人信息"><span id="profile-initials">我</span></button>
-        <div id="profile-popover" class="popover hidden">
-          <div id="profile-popover-name" class="popover-name">主理人</div>
-          <div id="profile-popover-role" class="popover-note">所有者 · 独立工作台</div>
-          <div id="profile-popover-login" class="popover-note">本机账号未载入</div>
-          <div class="popover-note" id="knowledge-stat">规则库读取中…</div>
-          <button id="open-account" class="popover-action" type="button">账号与登录</button>
-          <button id="open-rules" class="popover-action" type="button">打开规则库</button>
-          <div class="popover-more">
-            <button id="more-prompts" class="popover-action" type="button">提示词</button>
-            <button id="more-style" class="popover-action" type="button">风格</button>
-            <button id="more-viewer" class="popover-action" type="button">文件面板</button>
-            <button id="more-theme" class="popover-action" type="button">切换主题</button>
+          <button id="task-trigger" class="top-icon-btn activity-trigger" type="button" aria-label="打开后台任务" title="后台任务">
+            <span class="activity-chip" title="正在执行的后台任务">
+              <span class="activity-icon">◇</span><b id="task-count">0</b><span class="activity-label">个后台任务</span>
+            </span>
+          </button>
+          <button id="toggle-viewer" class="viewer-dock-toggle" type="button"
+                  aria-label="展开或收起文件面板" aria-pressed="false"
+                  title="展开 / 收起文件面板">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3.5" y="5.5" width="17" height="13" rx="2.6"></rect>
+              <path d="M16.2 5.5v13"></path>
+            </svg>
+          </button>
+          <button id="theme-toggle" class="top-icon-btn theme-toggle" type="button" aria-label="切换深色或浅色模式" title="切换主题">
+            <span id="theme-icon">☾</span>
+            <span id="theme-label" class="sr-only">深色</span>
+          </button>
+          <button id="profile" class="avatar" type="button" aria-label="个人信息"><span id="profile-initials">我</span></button>
+          <div id="profile-popover" class="popover hidden">
+            <div id="profile-popover-name" class="popover-name">主理人</div>
+            <div id="profile-popover-role" class="popover-note">所有者 · 独立工作台</div>
+            <div id="profile-popover-login" class="popover-note">本机账号未载入</div>
+            <div class="popover-note" id="knowledge-stat">规则库读取中…</div>
+            <button id="open-account" class="popover-action" type="button">账号与登录</button>
+            <button id="open-rules" class="popover-action" type="button">打开规则库</button>
+            <div class="popover-more">
+              <button id="prompt-library" class="popover-action" type="button">提示词</button>
+              <button id="style-anchor" class="popover-action" type="button">风格</button>
+              <button id="open-asset-gen" class="popover-action" type="button">资产库</button>
+              <button id="add-project" class="popover-action" type="button">添加项目</button>
+              <button id="more-viewer" class="popover-action" type="button">文件面板</button>
+              <button id="more-theme" class="popover-action" type="button">切换主题</button>
+              <button id="more-visibility" class="popover-action hidden" type="button">设为私密</button>
+              <button id="more-invite" class="popover-action hidden" type="button">邀请成员</button>
+            </div>
           </div>
         </div>
       </div>
@@ -1127,6 +1142,6 @@
   <input id="asset-import-input" type="file" accept="image/*" multiple hidden>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=20261129e"></script>
+  <script src="app.js?v=20261201a"></script>
 </body>
 </html>

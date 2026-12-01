@@ -1030,14 +1030,21 @@ function canManageCurrentProject() {
 
 function renderProjectCollab() {
   const wrap = $("project-collab");
-  if (!wrap) return;
   const meta = currentProjectMeta();
   const toggle = $("project-visibility-toggle");
   const show = Boolean(meta && meta.projectId && canManageCurrentProject());
-  wrap.classList.toggle("hidden", !show);
+  if (wrap) wrap.classList.toggle("hidden", !show);
+  // 窄屏顶部放不下这两个按钮，同一入口在头像菜单里也放一份。
+  const moreVisibility = $("more-visibility");
+  const moreInvite = $("more-invite");
+  moreVisibility?.classList.toggle("hidden", !show);
+  moreInvite?.classList.toggle("hidden", !show);
   if (!show || !toggle) return;
   const isPrivate = meta.visibility === "private";
   toggle.textContent = isPrivate ? "设为团队可见" : "设为私密";
+  if (moreVisibility) {
+    moreVisibility.textContent = isPrivate ? "恢复团队可见" : "设为私密";
+  }
   toggle.title = isPrivate
     ? "现在只有成员能看这部剧；点一下恢复全员可见"
     : "现在所有登录成员都能看这部剧；点一下只保留成员可见";
@@ -1500,6 +1507,8 @@ function renderTeam(data) {
       : "";
   }
   state.team = data;
+  const search = $("global-search-input");
+  if (search?.value) renderTopSearch(search.value);
   offerPendingInvites(data.pending_invites);
   connectTeamEvents();
 }
@@ -8271,6 +8280,77 @@ function setView(view, persist = true) {
   }
 }
 
+// ===== 顶栏轻量搜索（项目 / 成员 / 工序） =====
+// 只搜前端已经加载的数据，不新建接口，不做全文检索。
+function topSearchItems(query) {
+  const needle = String(query || "").trim().toLowerCase();
+  if (!needle) return [];
+  const out = [];
+  for (const run of state.runs || []) {
+    const text = `${run.drama || ""} ${styleLabel(run)} ${run.status || ""}`.toLowerCase();
+    if (text.includes(needle)) {
+      out.push({ kind: "project", id: run.id, label: run.drama || "未命名", meta: "项目" });
+    }
+  }
+  for (const member of state.team?.members || []) {
+    const text = `${member.display_name || ""} ${member.username || ""} ${member.role_label || ""}`.toLowerCase();
+    if (text.includes(needle)) {
+      out.push({
+        kind: "member",
+        id: member.user_id,
+        label: member.display_name || member.username || "成员",
+        meta: member.online ? "在线成员" : "成员",
+      });
+    }
+  }
+  for (const stage of STAGES) {
+    if (`${stage.label || ""} ${stage.id}`.toLowerCase().includes(needle)) {
+      out.push({ kind: "stage", id: stage.id, label: stage.label, meta: "工序" });
+    }
+  }
+  return out.slice(0, 12);
+}
+
+function renderTopSearch(query) {
+  const box = $("global-search-results");
+  if (!box) return;
+  const items = topSearchItems(query);
+  if (!String(query || "").trim()) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  box.classList.remove("hidden");
+  box.innerHTML = items.length
+    ? items
+        .map(
+          (item, index) => `<button class="global-search-result${index === 0 ? " is-selected" : ""}" type="button"
+            data-search-kind="${item.kind}" data-search-id="${escapeHtml(item.id)}" role="option">
+            <b>${escapeHtml(item.label)}</b><small>${escapeHtml(item.meta)}</small>
+          </button>`
+        )
+        .join("")
+    : `<div class="global-search-empty">没有匹配结果</div>`;
+}
+
+function activateTopSearch(kind, id) {
+  if (kind === "project") {
+    void loadRun(id);
+  } else if (kind === "stage") {
+    state.focusStage = id;
+    setView("workflow");
+    renderHeader();
+    renderSidebar();
+    renderChat(true);
+  } else if (kind === "member") {
+    void openProjectInvite();
+  }
+  const input = $("global-search-input");
+  if (input) input.value = "";
+  document.querySelector(".global-search")?.classList.remove("is-open");
+  renderTopSearch("");
+}
+
 function dashboardSignature() {
   const run = state.run;
   if (!run) return "";
@@ -11332,6 +11412,66 @@ for (const tab of document.querySelectorAll("[data-view]")) {
   });
 }
 
+for (const button of document.querySelectorAll("[data-route-action]")) {
+  button.addEventListener("click", () => {
+    const action = button.dataset.routeAction;
+    if (action === "assets") void openAssetGenerateModal();
+    else if (action === "storyboard") {
+      state.focusStage = "storyboard";
+      setView("workflow");
+      renderHeader();
+      renderSidebar();
+      renderChat(true);
+    } else if (action === "members") void openProjectInvite();
+  });
+}
+
+const topSearchInput = $("global-search-input");
+const topSearchBox = document.querySelector(".global-search");
+topSearchBox?.addEventListener("click", () => {
+  if (window.innerWidth <= 720) {
+    topSearchBox.classList.add("is-open");
+    topSearchInput?.focus();
+  }
+});
+topSearchInput?.addEventListener("input", () => renderTopSearch(topSearchInput.value));
+topSearchInput?.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    topSearchInput.value = "";
+    renderTopSearch("");
+    topSearchBox?.classList.remove("is-open");
+    topSearchInput.blur();
+    return;
+  }
+  if (event.key === "Enter") {
+    const first = $("global-search-results")?.querySelector("[data-search-kind]");
+    if (!first) return;
+    event.preventDefault();
+    activateTopSearch(first.dataset.searchKind, first.dataset.searchId);
+  }
+});
+
+$("global-search-results")?.addEventListener("click", (event) => {
+  const item = event.target.closest("[data-search-kind]");
+  if (!item) return;
+  activateTopSearch(item.dataset.searchKind, item.dataset.searchId);
+});
+
+document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    topSearchInput?.focus();
+    if (topSearchInput?.value) renderTopSearch(topSearchInput.value);
+  }
+});
+
+document.addEventListener("click", (event) => {
+  if (!event.target.closest(".global-search")) {
+    renderTopSearch("");
+    topSearchBox?.classList.remove("is-open");
+  }
+});
+
 // 委托挂在 #dashboard-view 上（不是 dash-chips）：侧栏那个
 // 「邀请成员进这部剧」大按钮也在仪表盘里，挂在 chips 上它就点不动。
 $("dashboard-view").addEventListener("click", (event) => {
@@ -11619,14 +11759,6 @@ function closeProfilePopover() {
   $("profile-popover").classList.add("hidden");
 }
 
-$("more-prompts").addEventListener("click", () => {
-  closeProfilePopover();
-  void openPromptLibrary();
-});
-$("more-style").addEventListener("click", () => {
-  closeProfilePopover();
-  void openStyleModal();
-});
 $("more-viewer").addEventListener("click", () => {
   closeProfilePopover();
   toggleViewer();
@@ -11634,6 +11766,14 @@ $("more-viewer").addEventListener("click", () => {
 $("more-theme").addEventListener("click", () => {
   closeProfilePopover();
   applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+});
+$("more-visibility").addEventListener("click", () => {
+  closeProfilePopover();
+  void toggleProjectVisibility();
+});
+$("more-invite").addEventListener("click", () => {
+  closeProfilePopover();
+  void openProjectInvite();
 });
 
 document.addEventListener("click", (event) => {
@@ -12642,6 +12782,7 @@ document.addEventListener(
 window.addEventListener("resize", () => {
   if (iosSelectOpen) positionIosSelectMenu();
   syncComposerOffset();
+  renderProjectTrigger();
 });
 
 const iosSelectObserver = new MutationObserver((mutations) => {
