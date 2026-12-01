@@ -6997,6 +6997,7 @@ const MANUAL_EXECUTORS = {
   video_split: "视频分集",
   delivery_pack: "交付包",
   release: "发布物料索引",
+  highlight: "高光剪辑",
 };
 
 const BGM_ACTIONS = {
@@ -7110,6 +7111,10 @@ function executorResultBlock(stageId) {
   const raw = JSON.stringify(payload, null, 2);
   const lines = executorHighlights(stageId, data);
   const ignored = Array.isArray(data.ignored_keys) ? data.ignored_keys : [];
+  const errorLine =
+    !ok && data.error
+      ? `<div class="executor-line bad">${escapeHtml(data.error)}</div>`
+      : "";
   const output =
     stageId === "video_split" && data.output
       ? `<pre class="executor-output">${escapeHtml(data.output)}</pre>`
@@ -7118,6 +7123,7 @@ function executorResultBlock(stageId) {
     ${lines
       .map((line) => `<div class="executor-line">${escapeHtml(line)}</div>`)
       .join("")}
+    ${errorLine}
     ${
       ignored.length
         ? `<div class="executor-line warn">以下参数未被识别，可能没有生效：${escapeHtml(
