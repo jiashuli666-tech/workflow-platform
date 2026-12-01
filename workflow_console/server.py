@@ -45,6 +45,7 @@ import model_registry
 import pipeline
 import project_org
 import projects
+import prompt_versions
 import voice_workbench
 import video_qc
 import wechat_share
@@ -928,6 +929,10 @@ class Handler(SimpleHTTPRequestHandler):
         parsed = normalize_api_path(urlparse(self.path))
         if not self.require_cloud_auth(parsed):
             return
+        # 提示词版本管理：路由在模块里，这里只做分发。
+        # 必须放在 require_cloud_auth 之后，否则未登录也能读版本历史。
+        if prompt_versions.handle_get(self, parsed):
+            return
         if not self.gate_run_by_query(parsed):
             return
         if parsed.path in {"/", "/index.html"}:
@@ -1491,6 +1496,10 @@ class Handler(SimpleHTTPRequestHandler):
         pipeline.set_actor(self.request_actor(parsed))
         if not self.require_cloud_auth(parsed):
             self.discard_request_body()
+            return
+        # 提示词版本管理（写操作）：模块内部自己限 owner/admin。
+        # 同样放在鉴权之后，未登录先被上面拦掉。
+        if prompt_versions.handle_post(self, parsed):
             return
         # 项目级闸：query 里的 id 和 JSON body 里的 id 各查一次。
         # 66 个 POST 接口从 body 取 run_id，只挂在 do_GET 上等于没挂。
