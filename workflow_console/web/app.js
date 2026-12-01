@@ -123,6 +123,9 @@ const state = {
   hanshuangAssetImportTimer: null,
   voiceBusy: false,
   qcBusy: false,
+  coverBusy: false,
+  coverPlan: null,
+  coverDraft: {},
   assetPollTimer: null,
   assetBusy: false,
   assetGenEntities: [],
@@ -7120,6 +7123,190 @@ function executorResultBlock(stageId) {
   </div>`;
 }
 
+const COVER_FIELDS = [
+  { key: "original", label: "原剧名", placeholder: "必填，例如：被逼下乡后我嫁给了糙汉" },
+  { key: "genre", label: "题材 / 年代", placeholder: "例如：女频年代文 / 七十年代北方农村" },
+  { key: "style", label: "画风", placeholder: "例如：3D 半写实国漫" },
+  { key: "relation", label: "人物关系", placeholder: "例如：女主 + 糙汉男主 + 后妈与孩子" },
+  { key: "selling", label: "核心卖点", placeholder: "例如：下乡、糙汉、后妈" },
+  { key: "platform", label: "目标平台", placeholder: "没有就留空（通用）" },
+];
+
+function coverFieldValues() {
+  const draft = state.coverDraft || {};
+  const out = {};
+  for (const field of COVER_FIELDS) {
+    const input = document.querySelector(`[data-cover-field="${field.key}"]`);
+    out[field.key] = String(input ? input.value : draft[field.key] || "").trim();
+  }
+  return out;
+}
+
+function buildCoverMessage(template, values) {
+  let text = String(template || "");
+  for (const field of COVER_FIELDS) {
+    text = text.split(`{{${field.key}}}`).join(values[field.key] || "");
+  }
+  return `${text}\n\n请严格按【输出格式】只输出一个 json 代码块。`;
+}
+
+function parseCoverPlan(answer) {
+  const raw = String(answer || "");
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1] : raw;
+  try {
+    const data = JSON.parse(candidate);
+    if (data && typeof data === "object" && (data.final_name || data.candidates)) {
+      return data;
+    }
+  } catch {}
+  return { raw };
+}
+
+function renderCoverPlan(plan) {
+  if (!plan) return "";
+  if (plan.raw) {
+    return `<div class="cover-plan"><pre class="executor-output">${escapeHtml(plan.raw)}</pre></div>`;
+  }
+  const candidates = Array.isArray(plan.candidates) ? plan.candidates : [];
+  const issues = Array.isArray(plan.original_check?.issues) ? plan.original_check.issues : [];
+  const pitfalls = Array.isArray(plan.pitfalls) ? plan.pitfalls : [];
+  const lines = Array.isArray(plan.line_break) ? plan.line_break : [];
+  const overlay = plan.overlay || {};
+  return `<div class="cover-plan">
+    <div class="cover-plan-head">
+      <span class="cover-kicker">定版剧名</span>
+      <b class="cover-title">${escapeHtml(plan.final_name || "—")}</b>
+      <span class="cover-line">${escapeHtml(lines.join(" / "))}</span>
+    </div>
+    ${
+      plan.original_check?.verdict || issues.length
+        ? `<div class="cover-block"><h4>原名体检</h4>
+            ${plan.original_check?.verdict ? `<p>${escapeHtml(plan.original_check.verdict)}</p>` : ""}
+            ${
+              issues.length
+                ? `<ul>${issues.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
+                : ""
+            }
+          </div>`
+        : ""
+    }
+    ${
+      candidates.length
+        ? `<div class="cover-block"><h4>备选（${candidates.length}）</h4>
+            <div class="cover-options">${candidates
+              .map(
+                (item) => `<div class="cover-option">
+                  <b>${escapeHtml(item.name || "—")}</b>
+                  <span class="cover-angle">${escapeHtml(item.angle || "")}</span>
+                  <span class="cover-reason">${escapeHtml(item.reason || "")}</span>
+                </div>`
+              )
+              .join("")}</div>
+          </div>`
+        : ""
+    }
+    ${
+      plan.positive_prompt
+        ? `<div class="cover-block"><h4>正面提示词</h4><p class="cover-prompt">${escapeHtml(
+            plan.positive_prompt
+          )}</p></div>`
+        : ""
+    }
+    ${
+      plan.negative_prompt
+        ? `<div class="cover-block"><h4>负面词</h4><p class="cover-prompt">${escapeHtml(
+            plan.negative_prompt
+          )}</p></div>`
+        : ""
+    }
+    ${
+      Object.keys(overlay).length
+        ? `<div class="cover-block"><h4>压字参数</h4><p class="cover-prompt">${escapeHtml(
+            `比例 ${overlay.ratio || "3:4"} · 留白 ${overlay.top_space || "35%"} · 位置 ${
+              overlay.title_position || "上方"
+            } · 字体 ${overlay.font_hint || "—"} · 字色 ${overlay.color_hint || "—"}`
+          )}</p></div>`
+        : ""
+    }
+    ${
+      pitfalls.length
+        ? `<div class="cover-block"><h4>上架避坑</h4><ul>${pitfalls
+            .map((item) => `<li>${escapeHtml(item)}</li>`)
+            .join("")}</ul></div>`
+        : ""
+    }
+  </div>`;
+}
+
+async function generateCoverPlan() {
+  if (!state.runId || state.coverBusy) return;
+  const values = coverFieldValues();
+  if (!values.original) {
+    toast("先在卡片的「原剧名」里填上现在的剧名");
+    return;
+  }
+  state.coverDraft = values;
+  state.coverBusy = true;
+  renderAll();
+  try {
+    let template = "";
+    try {
+      const data = await apiJson("/api/prompts/content?name=PROMPT_COVER_PLAN");
+      if (!data?.ok || !data.text) throw new Error(data?.error || "模板内容为空");
+      template = String(data.text);
+    } catch (error) {
+      throw new Error(
+        `提示词模板接口未就绪（/api/prompts/content）：${error.message}。模板文件已放在 prompts/cover/cover_plan_v1.0.txt`
+      );
+    }
+    const data = await apiJson("/api/pipeline/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: state.runId, message: buildCoverMessage(template, values) }),
+    });
+    if (!data?.ok) throw new Error(data?.error || "生成失败");
+    state.coverPlan = parseCoverPlan(data.answer);
+  } catch (error) {
+    toast(`生成失败：${error.message}`);
+  } finally {
+    state.coverBusy = false;
+    renderAll();
+  }
+}
+
+function coverCard(stage, status, detail) {
+  const draft = state.coverDraft || {};
+  const busy = state.coverBusy;
+  const form = `<div class="executor-controls cover-form">${COVER_FIELDS.map(
+    (field) => `<label class="field executor-field">
+      <span>${escapeHtml(field.label)}</span>
+      <input type="text" data-cover-field="${field.key}" autocomplete="off"
+             value="${escapeHtml(draft[field.key] || "")}"
+             placeholder="${escapeHtml(field.placeholder)}"${busy ? " disabled" : ""}>
+    </label>`
+  ).join("")}</div>`;
+  const desc =
+    status === "done"
+      ? `${stage.desc} 已完成。${detail || ""}`
+      : `${stage.desc} 填好输入后生成名字与封面方案；方案只做文案，不代出图，确认后手动标记完成。`;
+  const buttons =
+    status === "done"
+      ? `<button class="btn" data-action="manual-reset" data-stage="${stage.id}">撤销完成</button>`
+      : `<button class="btn primary" data-action="cover-plan"${busy ? " disabled" : ""}>${
+          busy ? "生成中…" : "生成名字与封面方案"
+        }</button>
+        <button class="btn" data-action="manual-note" data-stage="${stage.id}">填写备注并完成</button>`;
+  return card({
+    status: status === "done" ? "done" : "needs_confirmation",
+    statusLabel: status === "done" ? "已完成" : "待人工",
+    title: stage.label,
+    desc,
+    buttons,
+    preview: `${form}${renderCoverPlan(state.coverPlan)}`,
+  });
+}
+
 function manualCard(stage, status, detail) {
   if (stage.id === "import_storyboard") {
     return hanshuangStoryboardCard(stage, status, detail);
@@ -7132,6 +7319,9 @@ function manualCard(stage, status, detail) {
   }
   if (stage.id === "output_check") {
     return qcCard(stage, status, detail);
+  }
+  if (stage.id === "cover") {
+    return coverCard(stage, status, detail);
   }
   const manual = state.run?.manual_stages?.[stage.id];
   const note = manual?.note ? ` 备注：${manual.note}` : "";
@@ -10922,6 +11112,8 @@ function handleAction(action, element) {
       state.focusStage = null;
       renderAll(true);
       return;
+    case "cover-plan":
+      return void generateCoverPlan();
     case "manual-done":
       return void setManualStage(element.dataset.stage, "done");
     case "manual-exec":
