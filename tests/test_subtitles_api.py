@@ -180,6 +180,96 @@ class FakeHandler:
         self.calls.append((status, payload))
 
 
+class MultiRootTests(unittest.TestCase):
+    """豆包 2026-12-01 挑出的三条，逐条钉住。"""
+
+    def setUp(self):
+        self.play = Path(tempfile.mkdtemp(dir=_TMP.name, prefix="multi_"))
+        self.a = self.play / "A"
+        self.b = self.play / "B"
+        for root in (self.a, self.b):
+            for sub in ("07_数据表格", "_备份", "04_成片"):
+                (root / sub).mkdir(parents=True)
+        os.environ["WORKFLOW_SUBTITLE_ROOTS"] = os.pathsep.join([str(self.a), str(self.b)])
+        self.assertEqual(subtitles_api.data_roots(), [self.a.resolve(), self.b.resolve()])
+
+    def _ledger(self, root: Path, name="去字幕_421_任务台账.json"):
+        path = root / "_备份" / name
+        path.write_text(json.dumps({"items": {"1": {"status": "pulled"}}}), encoding="utf-8")
+        return path
+
+    def _csv(self, root: Path, name="421_去字幕_对账_20261119.csv"):
+        path = root / "07_数据表格" / name
+        path.write_text(
+            "集,idx,分镜,源task_id,去字幕task_id,提交时间,状态,原片MB,去字幕MB,是否真的抹了字\n"
+            "第1集,1,st1,t1,r1,2026-11-19,succeeded,10,9,是\n",
+            encoding="utf-8-sig",
+        )
+        return path
+
+    def test_same_root_pair_is_preferred(self):
+        """A 只有台账、B 两样都有 → 取 B 那一对，不跨根拼。"""
+        self._ledger(self.a)
+        ledger_b = self._ledger(self.b, "去字幕_999_任务台账.json")
+        csv_b = self._csv(self.b)
+        pair = subtitles_api.find_pair("")
+        self.assertEqual(pair["ledger"], ledger_b)
+        self.assertEqual(pair["csv"], csv_b)
+        self.assertFalse(pair["mixed_roots"])
+        self.assertEqual(Path(pair["root"]), self.b.resolve())
+
+    def test_cross_root_pair_flags_mixed(self):
+        """只有 A 的台账 + B 的对账 → 能用，但必须标 mixed_roots。"""
+        self._ledger(self.a)
+        self._csv(self.b)
+        pair = subtitles_api.find_pair("")
+        self.assertTrue(pair["mixed_roots"])
+        data = subtitles_api.summary("")
+        self.assertTrue(data["ok"], data)
+        self.assertTrue(data["sources"]["mixed_roots"])
+        self.assertEqual(data["sources"]["root"], "")
+
+    def test_style_layer_delivery_dir_is_found(self):
+        """新结构 04_成片/<风格>/<剧名>/成片/12.mp4 也要能搜到。"""
+        drama = "退婚还想让本小姐当妾_第一季"
+        base = self.a / "04_成片" / "仿真人" / drama / "成片"
+        base.mkdir(parents=True)
+        (base / "12.mp4").write_bytes(b"\x00" * 8)
+        found = subtitles_api.find_video(drama, 12)
+        self.assertIsNotNone(found, "风格层那一级的成片没被搜到")
+        self.assertEqual(found.name, "12.mp4")
+
+    def test_delivery_roots_are_deduplicated(self):
+        """项目卡和根目录指到同一个目录时不能返回两份。"""
+        drama = "测试去重剧"
+        (self.a / "04_成片" / drama).mkdir(parents=True)
+        fake_projects = self.play / "projects.json"
+        fake_projects.write_text(json.dumps([{
+            "id": "x", "name": drama,
+            "paths": {"deliver_dir": str(self.a / "04_成片" / drama)},
+        }], ensure_ascii=False), encoding="utf-8")
+        old_config, old_api = config.PROJECTS_FILE, subtitles_api.PROJECTS_FILE
+        config.PROJECTS_FILE = str(fake_projects)
+        subtitles_api.PROJECTS_FILE = fake_projects
+        try:
+            roots = subtitles_api._deliver_roots(drama)
+        finally:
+            config.PROJECTS_FILE = old_config
+            subtitles_api.PROJECTS_FILE = old_api
+        self.assertEqual(len(roots), len({str(p).lower() for p in roots}), f"有重复：{roots}")
+
+    def test_prefers_chengpian_over_stray_file(self):
+        """同一集在「寒霜原片」和「成片」各有一份时，取成片那一份。"""
+        drama = "测试优先剧"
+        for layer in ("寒霜原片", "成片"):
+            d = self.a / "04_成片" / drama / layer
+            d.mkdir(parents=True)
+            (d / "5.mp4").write_bytes(b"\x00")
+        found = subtitles_api.find_video(drama, 5)
+        self.assertEqual(found.parent.name, "成片")
+
+
+
 class RouteTests(Base):
     def test_unknown_subtitles_path_is_404(self):
         handler = FakeHandler()

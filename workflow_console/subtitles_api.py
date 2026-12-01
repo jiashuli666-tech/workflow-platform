@@ -141,19 +141,32 @@ def _inside(path: Path, roots: list[Path]) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _scan(roots: list[Path], subdirs: tuple[str, ...], pattern: str) -> list[Path]:
+def _scan_one(root: Path, subdirs: tuple[str, ...], pattern: str) -> list[Path]:
+    """只在某一个根目录下搜。配对靠这个：台账和对账必须同根成对取。"""
     found: list[Path] = []
+    for sub in subdirs:
+        base = root / sub
+        if not base.is_dir():
+            continue
+        found.extend(item for item in base.rglob(pattern) if item.is_file())
+    return found
+
+
+def _owner_root(path: Path, roots: list[Path]) -> str:
+    """这个文件属于哪个根（取最长的那个前缀，避免父根把子根吃掉）。"""
+    try:
+        target = Path(path).resolve()
+    except OSError:
+        return ""
+    best = ""
     for root in roots:
-        for sub in subdirs:
-            base = root / sub
-            if not base.is_dir():
-                continue
-            found.extend(item for item in base.rglob(pattern) if item.is_file())
-    # 同一个文件可能被两个根目录都搜到（父目录互相包含时），去重
-    unique: dict[str, Path] = {}
-    for item in found:
-        unique.setdefault(str(item.resolve()).lower(), item)
-    return list(unique.values())
+        try:
+            target.relative_to(root)
+        except ValueError:
+            continue
+        if len(str(root)) > len(best):
+            best = str(root)
+    return best
 
 
 def _newest(files: list[Path]) -> list[Path]:
@@ -174,20 +187,58 @@ def _prefer_drama(files: list[Path], drama: str) -> list[Path]:
     return hits or files
 
 
-def find_ledger(drama: str = "") -> tuple[Path | None, list[Path]]:
-    roots = data_roots()
-    files = _newest(_scan(roots, _LEDGER_SUBDIRS, "*任务台账*.json"))
-    files = _prefer_drama(files, drama)
-    return (files[0] if files else None), files
+def _ledgers_in(root: Path, drama: str) -> list[Path]:
+    files = _newest(_scan_one(root, _LEDGER_SUBDIRS, "*任务台账*.json"))
+    return _prefer_drama(files, drama)
 
 
-def find_reconcile(drama: str = "") -> tuple[Path | None, list[Path]]:
-    roots = data_roots()
-    files = _newest(_scan(roots, _RECONCILE_SUBDIRS, "*对账*.csv"))
-    # 「汇总」是 md 报告，csv 里也可能有汇总版，只认逐集的
+def _reconciles_in(root: Path, drama: str) -> list[Path]:
+    files = _newest(_scan_one(root, _RECONCILE_SUBDIRS, "*对账*.csv"))
+    # 「汇总」是报告（csv 里也可能有汇总版），只认逐集的
     files = [p for p in files if "汇总" not in p.name and "去字幕" in p.name]
-    files = _prefer_drama(files, drama)
-    return (files[0] if files else None), files
+    return _prefer_drama(files, drama)
+
+
+def find_pair(drama: str = "") -> dict:
+    """台账 + 对账成对取。
+
+    为什么成对：台账（`去字幕_421_任务台账.json`）和对账（`421_去字幕_对账.csv`）
+    都按项目号命名，搜到哪个算哪个的话，A 剧的台账配 B 剧的对账会**静默算出**
+    一个看着像真的结论。所以先找「同一个根目录下两样都有」的，取那个根里的；
+    真的没有同根组合时才跨根拼，并把 `mixed_roots` 标出来让人自己判断。
+    """
+    roots = data_roots()
+    candidates: dict[str, list[str]] = {"ledger": [], "csv": []}
+    for root in roots:
+        ledgers = _ledgers_in(root, drama)
+        csvs = _reconciles_in(root, drama)
+        candidates["ledger"].extend(str(p) for p in ledgers)
+        candidates["csv"].extend(str(p) for p in csvs)
+        if ledgers and csvs:
+            return {
+                "ledger": ledgers[0],
+                "csv": csvs[0],
+                "mixed_roots": False,
+                "root": root,
+                "candidates": candidates,
+            }
+
+    # 没有同根的：各取最新一个，跨根时明说
+    all_ledgers = [p for root in roots for p in _ledgers_in(root, drama)]
+    all_csvs = [p for root in roots for p in _reconciles_in(root, drama)]
+    ledger = _newest(all_ledgers)[0] if all_ledgers else None
+    csv_file = _newest(all_csvs)[0] if all_csvs else None
+
+    mixed = False
+    if ledger and csv_file:
+        mixed = _owner_root(ledger, roots) != _owner_root(csv_file, roots)
+    return {
+        "ledger": ledger,
+        "csv": csv_file,
+        "mixed_roots": mixed,
+        "root": None,
+        "candidates": candidates,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -227,7 +278,15 @@ def resolve_drama(project: str) -> tuple[str, dict | None]:
 
 
 def _deliver_roots(drama: str) -> list[Path]:
-    """成片目录候选：项目卡里的 deliver_dir 优先，其次 <根>/04_成片/<剧名>。"""
+    """成片目录候选，两种结构都要认：
+
+        存量      04_成片/<剧名>/
+        新建      04_成片/<风格>/<剧名>/      （高光执行器建的就是这种，多一层风格）
+
+    只认第一种的话，新结构的剧永远搜不到成片，`check` 会一直报
+    「没找到第 N 集成片」——两个功能自己打架。另外同一个目录可能被
+    项目卡和根目录各命中一次，这里按解析后的路径去重。
+    """
     out: list[Path] = []
     for card in _project_cards():
         if drama and card.get("name") != drama:
@@ -236,27 +295,56 @@ def _deliver_roots(drama: str) -> list[Path]:
         if value and Path(value).is_dir():
             out.append(Path(value))
     for root in data_roots():
-        cand = root / _DELIVER_TOP / drama
-        if drama and cand.is_dir():
-            out.append(cand)
-        elif not drama and (root / _DELIVER_TOP).is_dir():
-            out.append(root / _DELIVER_TOP)
-    return out
+        top = root / _DELIVER_TOP
+        if not top.is_dir():
+            continue
+        if not drama:
+            out.append(top)
+            continue
+        flat = top / drama
+        if flat.is_dir():
+            out.append(flat)
+        for style_dir in sorted(p for p in top.iterdir() if p.is_dir()):
+            nested = style_dir / drama
+            if nested.is_dir():
+                out.append(nested)
+
+    seen: set[str] = set()
+    unique: list[Path] = []
+    for item in out:
+        try:
+            key = str(item.resolve()).lower()
+        except OSError:
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(item)
+    return unique
 
 
 def find_video(drama: str, idx: int) -> Path | None:
-    """按集号找成片。命名约定是 `<集号>.mp4`（21.mp4 / 100.mp4）。"""
+    """按集号找成片。命名约定是 `<集号>.mp4`（21.mp4 / 100.mp4）。
+
+    同一部剧可能在多个目录里都有同名文件（原片 / 寒霜原片 / 高光成片），
+    优先取叫「成片」的那一层，其次才是根目录下的散图，避免抓到高光片段。
+    """
     name = f"{idx}.mp4"
+    fallback: Path | None = None
     for base in _deliver_roots(drama):
         if not base.is_dir():
             continue
         direct = base / name
         if direct.is_file():
             return direct
-        for item in base.rglob(name):
-            if item.is_file():
+        for item in sorted(base.rglob(name)):
+            if not item.is_file():
+                continue
+            if item.parent.name == "成片":
                 return item
-    return None
+            if fallback is None:
+                fallback = item
+    return fallback
 
 
 # ---------------------------------------------------------------------------
@@ -267,22 +355,25 @@ def find_video(drama: str, idx: int) -> Path | None:
 def summary(project: str, ledger_path: str = "", csv_path: str = "") -> dict:
     drama, _state = resolve_drama(project)
     roots = data_roots()
+    pair = find_pair(drama)
 
     if ledger_path:
         path = Path(ledger_path)
         if not _inside(path, roots):
             return {"ok": False, "error": "台账路径不在允许的目录里"}
-        ledger_file, ledger_all = path, [path]
+        ledger_file = path
+        pair["candidates"]["ledger"] = [str(path)]
     else:
-        ledger_file, ledger_all = find_ledger(drama)
+        ledger_file = pair["ledger"]
 
     if csv_path:
         path = Path(csv_path)
         if not _inside(path, roots):
             return {"ok": False, "error": "对账表路径不在允许的目录里"}
-        csv_file, csv_all = path, [path]
+        csv_file = path
+        pair["candidates"]["csv"] = [str(path)]
     else:
-        csv_file, csv_all = find_reconcile(drama)
+        csv_file = pair["csv"]
 
     if not ledger_file and not csv_file:
         return {
@@ -295,6 +386,9 @@ def summary(project: str, ledger_path: str = "", csv_path: str = "") -> dict:
     reconcile = subtitle_tools.read_reconcile_csv(str(csv_file)) if csv_file else []
     data = subtitle_tools.summarize(ledger, reconcile)
 
+    # 显式传了路径就是「我知道自己在配什么」，不再报跨根
+    mixed = bool(pair["mixed_roots"]) and not (ledger_path or csv_path)
+
     return {
         **data,
         "drama": drama,
@@ -303,12 +397,12 @@ def summary(project: str, ledger_path: str = "", csv_path: str = "") -> dict:
             "csv": str(csv_file) if csv_file else "",
             "ledger_rows": len(ledger),
             "csv_rows": len(reconcile),
+            "root": str(pair["root"]) if pair.get("root") else "",
+            # 台账和对账来自两棵不同的树：数字可能对不上，前端要显式提醒
+            "mixed_roots": mixed,
         },
         # 多个候选全部返回：搜错文件时一眼能看出来，不用去翻目录
-        "candidates": {
-            "ledger": [str(p) for p in ledger_all],
-            "csv": [str(p) for p in csv_all],
-        },
+        "candidates": pair["candidates"],
     }
 
 
