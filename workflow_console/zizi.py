@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import socket
@@ -18,9 +19,20 @@ import urllib.request
 import uuid
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 
-BASE = "http://127.0.0.1:8766"
+BASE = (os.environ.get("WORKFLOW_ZIZI_URL") or "http://127.0.0.1:8766").rstrip("/")
+
+
+def _host_port() -> tuple[str, int]:
+    """从 BASE 里取主机和端口，默认 127.0.0.1:8766。
+
+    端口被别的程序占住时，用 WORKFLOW_ZIZI_URL 指到别的端口就不用改代码
+    （2026-12-01 剪映 gateway 占 8766 那次，改端口是唯一的解）。
+    """
+    parsed = urlparse(BASE)
+    return (parsed.hostname or "127.0.0.1"), int(parsed.port or 8766)
 
 
 def probe(timeout: float = 5.0) -> dict:
@@ -34,14 +46,15 @@ def probe(timeout: float = 5.0) -> dict:
     现在真发一次 `zzdh_connection_status`，只有拿到 JSON 才算在线；
     端口通但接口不对，明确告诉用户「被别的程序占了」。
     """
+    host, port = _host_port()
     try:
-        with socket.create_connection(("127.0.0.1", 8766), timeout=1.0):
+        with socket.create_connection((host, port), timeout=1.0):
             pass
     except OSError:
         return {
             "ok": False,
             "reason": "down",
-            "error": "字字动画没启动（127.0.0.1:8766 连不上）。请先打开字字动画并登录。",
+            "error": f"字字动画没启动（{host}:{port} 连不上）。请先打开字字动画并登录。",
         }
     try:
         data = call("zzdh_connection_status", {}, timeout=timeout)
@@ -50,9 +63,9 @@ def probe(timeout: float = 5.0) -> dict:
             "ok": False,
             "reason": "occupied",
             "error": (
-                f"127.0.0.1:8766 被别的程序占用了（字字接口返回 HTTP {exc.code}）。"
+                f"{host}:{port} 被别的程序占用了（字字接口返回 HTTP {exc.code}）。"
                 "常见原因是剪映插件的 gateway 也用了这个端口，"
-                "把其中一个换掉端口后再试。"
+                "把其中一个换掉端口后，或用 WORKFLOW_ZIZI_URL 指到字字的端口再试。"
             ),
         }
     except Exception as exc:
