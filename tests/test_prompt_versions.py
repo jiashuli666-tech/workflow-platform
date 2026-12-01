@@ -106,6 +106,15 @@ class PromptVersionsTest(unittest.TestCase):
         self.assertEqual(q_live().read_bytes(), before, "登记阶段不许改现行文件")
         self.assertIn("1.3", prompt_versions.history("PROMPT_DEMO")["available"])
 
+    def test_content_returns_live_text(self) -> None:
+        result = prompt_versions.content("PROMPT_DEMO")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["version"], "1.2")
+        self.assertIn("旧规则 A", result["text"])
+        self.assertEqual(result["sha256"], prompt_versions._sha256(q_live().read_bytes())[:16])
+        with self.assertRaises(KeyError):
+            prompt_versions.content("PROMPT_NOPE")
+
     def test_preview_is_dry_run(self) -> None:
         self._register_v13()
         before = q_live().read_bytes()

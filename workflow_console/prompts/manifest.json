@@ -45,6 +45,13 @@
       "bytes": 2264,
       "sha256": "1dba1ed3fa83f9c1",
       "version": "v1.0"
+    },
+    {
+      "key": "PROMPT_COVER_PLAN",
+      "file": "cover/cover_plan_v1.0.txt",
+      "version": "v1.0",
+      "bytes": 3929,
+      "sha256": "2bb66ae156f1b227"
     }
   ],
   "merged_at": "2026-11-27",

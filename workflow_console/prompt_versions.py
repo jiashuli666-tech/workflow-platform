@@ -46,6 +46,7 @@ HTTP 路由由 server.py 的负责人挂两行（本模块不直接改 server.py
 接口（与 Claude 定的契约一致）：
 
     GET  /api/prompts/versions?name=<KEY>   → 当前版本 + 历史 + 可用版本
+    GET  /api/prompts/content?name=<KEY>    → 现行提示词正文（前端组装请求用）
     GET  /api/prompts/preview?name=<KEY>&version=<版本>  → 差异预览（dry-run）
     POST /api/prompts/apply    {name, version, note, dry_run}
     POST /api/prompts/rollback {name, note, force}
@@ -313,6 +314,26 @@ def list_prompts() -> list[dict]:
             }
         )
     return out
+
+
+def content(key: str) -> dict:
+    """返回现行提示词正文，供前端组装请求（如剧名与封面卡）。只读。"""
+    key = _check_key(key)
+    manifest = load_manifest()
+    entry = _entry(manifest, key)
+    live = _live_path(entry)
+    if not live.is_file():
+        raise FileNotFoundError(f"现行提示词不存在：{live}")
+    raw = live.read_bytes()
+    return {
+        "ok": True,
+        "key": key,
+        "version": _version_from_entry(entry),
+        "file": str(entry.get("file") or ""),
+        "bytes": len(raw),
+        "sha256": _sha256(raw)[:16],
+        "text": raw.decode("utf-8", errors="replace"),
+    }
 
 
 def _latest_snapshot(key: str) -> dict | None:
@@ -600,6 +621,13 @@ def handle_get(handler, parsed) -> bool:
         except Exception as exc:
             handler.send_json({"ok": False, "error": str(exc)}, 400)
         return True
+    if parsed.path == "/api/prompts/content":
+        name = (parse_qs(parsed.query).get("name") or [""])[0].strip()
+        try:
+            handler.send_json(content(name))
+        except Exception as exc:
+            handler.send_json({"ok": False, "error": str(exc)}, 400)
+        return True
     if parsed.path == "/api/prompts/preview":
         params = parse_qs(parsed.query)
         name = (params.get("name") or [""])[0].strip()
@@ -658,6 +686,8 @@ def _main(argv: list[str]) -> int:
     sub.add_parser("list", help="列出全部提示词与当前版本")
     p_hist = sub.add_parser("history", help="查看某个提示词的版本记录")
     p_hist.add_argument("name")
+    p_content = sub.add_parser("content", help="打印现行提示词正文")
+    p_content.add_argument("name")
     p_reg = sub.add_parser("register", help="登记一个版本（不改现行文件）")
     p_reg.add_argument("name")
     p_reg.add_argument("version")
@@ -686,6 +716,9 @@ def _main(argv: list[str]) -> int:
         return 0
     if args.cmd == "history":
         print(json.dumps(history(args.name), ensure_ascii=False, indent=2))
+        return 0
+    if args.cmd == "content":
+        print(content(args.name)["text"], end="")
         return 0
     if args.cmd == "register":
         print(json.dumps(register(args.name, args.version, args.source, args.actor, args.note),
