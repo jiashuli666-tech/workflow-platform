@@ -126,6 +126,7 @@ const state = {
   coverBusy: false,
   coverPlan: null,
   coverDraft: {},
+  highlightDraft: {},
   assetPollTimer: null,
   assetBusy: false,
   assetGenEntities: [],
@@ -7108,6 +7109,7 @@ function executorResultBlock(stageId) {
   delete payload.state;
   const raw = JSON.stringify(payload, null, 2);
   const lines = executorHighlights(stageId, data);
+  const ignored = Array.isArray(data.ignored_keys) ? data.ignored_keys : [];
   const output =
     stageId === "video_split" && data.output
       ? `<pre class="executor-output">${escapeHtml(data.output)}</pre>`
@@ -7116,6 +7118,13 @@ function executorResultBlock(stageId) {
     ${lines
       .map((line) => `<div class="executor-line">${escapeHtml(line)}</div>`)
       .join("")}
+    ${
+      ignored.length
+        ? `<div class="executor-line warn">以下参数未被识别，可能没有生效：${escapeHtml(
+            ignored.join("、")
+          )}</div>`
+        : ""
+    }
     ${output}
     <details class="event-detail"><summary>查看明细</summary><pre>${escapeHtml(
       raw
@@ -7307,6 +7316,57 @@ function coverCard(stage, status, detail) {
   });
 }
 
+function highlightCard(stage, status, detail) {
+  const draft = state.highlightDraft || {};
+  const busy = state.executorBusy === stage.id;
+  const form = `<div class="executor-controls highlight-params">
+    <label class="field executor-field executor-field-wide">
+      <span>集数范围</span>
+      <input type="text" data-highlight-field="episodes" autocomplete="off"
+             value="${escapeHtml(draft.episodes || "")}"
+             placeholder="留空 = 本剧全部已出分镜集；也可写 1-10,15"${busy ? " disabled" : ""}>
+    </label>
+    <label class="field executor-field">
+      <span>单条时长（分钟，4–6）</span>
+      <input type="number" min="4" max="6" step="0.5" data-highlight-field="duration"
+             value="${escapeHtml(String(draft.duration ?? 5))}"${busy ? " disabled" : ""}>
+    </label>
+  </div>`;
+  const desc =
+    status === "done"
+      ? `${stage.desc} 已完成。${detail || ""}`
+      : `${stage.desc} 按集数范围和单条时长剪高光；产物先落 staging 并出清单，人工确认后才进正式成片目录。`;
+  const buttons =
+    status === "done"
+      ? `<button class="btn" data-action="manual-reset" data-stage="${stage.id}">撤销完成</button>`
+      : `<button class="btn primary" data-action="highlight-run"${busy ? " disabled" : ""}>${
+          busy ? "剪辑中…" : "开始剪辑"
+        }</button>
+        <button class="btn" data-action="manual-note" data-stage="${stage.id}">填写备注并完成</button>`;
+  return card({
+    status: status === "done" ? "done" : "needs_confirmation",
+    statusLabel: status === "done" ? "已完成" : "待人工",
+    title: stage.label,
+    desc,
+    buttons,
+    preview: `${form}${executorResultBlock(stage.id)}`,
+  });
+}
+
+async function runHighlight() {
+  if (state.executorBusy) return;
+  const episodesEl = document.querySelector('[data-highlight-field="episodes"]');
+  const durationEl = document.querySelector('[data-highlight-field="duration"]');
+  const episodes = String(episodesEl?.value || "").trim();
+  const duration = Number(durationEl?.value || 5);
+  if (!(duration >= 4 && duration <= 6)) {
+    toast("单条时长请填 4–6 分钟");
+    return;
+  }
+  state.highlightDraft = { episodes, duration };
+  await runManualExecutor("highlight", { episodes, duration });
+}
+
 function manualCard(stage, status, detail) {
   if (stage.id === "import_storyboard") {
     return hanshuangStoryboardCard(stage, status, detail);
@@ -7322,6 +7382,9 @@ function manualCard(stage, status, detail) {
   }
   if (stage.id === "cover") {
     return coverCard(stage, status, detail);
+  }
+  if (stage.id === "highlight" && MANUAL_EXECUTORS.highlight) {
+    return highlightCard(stage, status, detail);
   }
   const manual = state.run?.manual_stages?.[stage.id];
   const note = manual?.note ? ` 备注：${manual.note}` : "";
@@ -11114,6 +11177,8 @@ function handleAction(action, element) {
       return;
     case "cover-plan":
       return void generateCoverPlan();
+    case "highlight-run":
+      return void runHighlight();
     case "manual-done":
       return void setManualStage(element.dataset.stage, "done");
     case "manual-exec":
