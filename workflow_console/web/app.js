@@ -127,6 +127,13 @@ const state = {
   coverPlan: null,
   coverDraft: {},
   highlightDraft: {},
+  subtitleSummary: null,
+  subtitleBusy: false,
+  subtitleError: "",
+  subtitleLoadedFor: null,
+  subtitleTimer: null,
+  subtitleCheck: null,
+  subtitleCheckBusy: false,
   assetPollTimer: null,
   assetBusy: false,
   assetGenEntities: [],
@@ -7359,6 +7366,145 @@ function highlightCard(stage, status, detail) {
   });
 }
 
+const SUBTITLE_STATE_LABELS = {
+  done: { text: "已去字幕", cls: "is-ready" },
+  pending_removal: { text: "待处理", cls: "is-todo" },
+  unknown: { text: "未知（需检测）", cls: "is-unknown" },
+};
+
+function scheduleSubtitleSummary() {
+  if (state.subtitleTimer) return;
+  state.subtitleTimer = setTimeout(() => {
+    state.subtitleTimer = null;
+    void loadSubtitleSummary();
+  }, 0);
+}
+
+async function loadSubtitleSummary() {
+  const runId = state.runId;
+  if (!runId || state.subtitleBusy) return;
+  state.subtitleBusy = true;
+  state.subtitleError = "";
+  renderAll();
+  try {
+    const data = await apiJson(
+      `/api/subtitles/summary?project=${encodeURIComponent(runId)}`
+    );
+    if (runId !== state.runId) return;
+    if (!data?.ok) throw new Error(data?.error || "读取字幕台账失败");
+    state.subtitleSummary = data;
+    state.subtitleLoadedFor = runId;
+  } catch (error) {
+    if (runId !== state.runId) return;
+    state.subtitleSummary = null;
+    state.subtitleLoadedFor = runId;
+    state.subtitleError = error.message;
+  } finally {
+    state.subtitleBusy = false;
+    if (runId === state.runId) renderAll();
+  }
+}
+
+async function checkSubtitleEpisode() {
+  if (!state.runId || state.subtitleCheckBusy) return;
+  const idxEl = document.querySelector("[data-subtitle-idx]");
+  const idx = Number(idxEl?.value || 0);
+  if (!Number.isInteger(idx) || idx <= 0) {
+    toast("先填一个正整数集号");
+    return;
+  }
+  state.subtitleCheckBusy = true;
+  state.subtitleCheck = { idx, busy: true };
+  renderAll();
+  try {
+    const data = await apiJson(
+      `/api/subtitles/check?project=${encodeURIComponent(state.runId)}&idx=${idx}`
+    );
+    state.subtitleCheck = { idx, ...data };
+  } catch (error) {
+    state.subtitleCheck = { idx, ok: false, error: error.message };
+  } finally {
+    state.subtitleCheckBusy = false;
+    renderAll();
+  }
+}
+
+function subtitleCard(stage, status, detail) {
+  const fresh = state.subtitleLoadedFor === state.runId;
+  const data = fresh ? state.subtitleSummary : null;
+  const busy = state.subtitleBusy;
+  if (!fresh && !busy) scheduleSubtitleSummary();
+  const items = Array.isArray(data?.items) ? data.items : [];
+  const shown = items.slice(0, 24);
+  const rows = shown
+    .map((item) => {
+      const meta = SUBTITLE_STATE_LABELS[item.state] || SUBTITLE_STATE_LABELS.unknown;
+      return `<div class="ledger-row">
+        <span class="ledger-ep">第 ${escapeHtml(String(item.idx))} 集</span>
+        <span class="ledger-state ${meta.cls}">${meta.text}</span>
+      </div>`;
+    })
+    .join("");
+  const more =
+    items.length > shown.length
+      ? `<div class="executor-line">还有 ${items.length - shown.length} 集未展开（共 ${items.length} 集）</div>`
+      : "";
+  const sources = data?.sources
+    ? `<div class="executor-line">台账：${escapeHtml(
+        data.sources.ledger ? data.sources.ledger.split(/[\\/]/).pop() : "未找到"
+      )}（${data.sources.ledger_rows} 条） · 对账：${escapeHtml(
+        data.sources.csv ? data.sources.csv.split(/[\\/]/).pop() : "未找到"
+      )}（${data.sources.csv_rows} 条）</div>`
+    : "";
+  const body = busy
+    ? `<div class="executor-line">正在读取字幕台账…</div>`
+    : state.subtitleError
+      ? `<div class="executor-line bad">${escapeHtml(state.subtitleError)}</div>`
+      : data
+        ? `<div class="subtitle-ledger">${rows}</div>${more}${sources}`
+        : `<div class="executor-line">打开后自动读取台账。</div>`;
+  const check = state.subtitleCheck;
+  const checkLine = check
+    ? check.busy
+      ? `<div class="executor-line">正在检测第 ${check.idx} 集…</div>`
+      : check.ok
+        ? `<div class="executor-line${check.has_subtitle ? " warn" : ""}">第 ${check.idx} 集：${
+            check.has_subtitle ? "检测到字幕" : "未检测到字幕"
+          }（命中 ${check.hits ?? "—"}/${check.frames ?? "—"} 帧）</div>`
+        : `<div class="executor-line bad">第 ${check.idx} 集检测失败：${escapeHtml(check.error || "")}</div>`
+    : "";
+  const controls = `<div class="executor-controls">
+    <label class="field executor-field"><span>检测某一集（可选）</span>
+      <input type="number" min="1" step="1" data-subtitle-idx placeholder="集号"${state.subtitleCheckBusy ? " disabled" : ""}>
+    </label>
+  </div>${checkLine}`;
+  const desc =
+    status === "done"
+      ? `${stage.desc} 已完成。${detail || ""}`
+      : `${stage.desc} 这里只做检测和台账，云端去字幕仍走外部「去字幕_菜单.bat」；确认处理完再手动标记完成。`;
+  const buttons =
+    status === "done"
+      ? `<button class="btn" data-action="manual-reset" data-stage="${stage.id}">撤销完成</button>`
+      : `<button class="btn" data-action="subtitle-refresh"${busy ? " disabled" : ""}>刷新台账</button>
+        <button class="btn" data-action="subtitle-check"${state.subtitleCheckBusy ? " disabled" : ""}>检测这一集</button>
+        <button class="btn primary" data-action="manual-note" data-stage="${stage.id}">填写备注并完成</button>`;
+  return card({
+    status: status === "done" ? "done" : "needs_confirmation",
+    statusLabel: status === "done" ? "已完成" : "待人工",
+    title: stage.label,
+    desc,
+    buttons,
+    stats: data
+      ? [
+          { label: "总集数", value: String(data.total ?? "—") },
+          { label: "已去字幕", value: String(data.done ?? "—") },
+          { label: "待处理", value: String(data.pending_removal ?? "—") },
+        ]
+      : [],
+    preview: `${controls}${body}`,
+  });
+}
+
 async function runHighlight() {
   if (state.executorBusy) return;
   const episodesEl = document.querySelector('[data-highlight-field="episodes"]');
@@ -7388,6 +7534,9 @@ function manualCard(stage, status, detail) {
   }
   if (stage.id === "cover") {
     return coverCard(stage, status, detail);
+  }
+  if (stage.id === "subtitle") {
+    return subtitleCard(stage, status, detail);
   }
   if (stage.id === "highlight" && MANUAL_EXECUTORS.highlight) {
     return highlightCard(stage, status, detail);
@@ -11185,6 +11334,11 @@ function handleAction(action, element) {
       return void generateCoverPlan();
     case "highlight-run":
       return void runHighlight();
+    case "subtitle-refresh":
+      state.subtitleLoadedFor = null;
+      return void loadSubtitleSummary();
+    case "subtitle-check":
+      return void checkSubtitleEpisode();
     case "manual-done":
       return void setManualStage(element.dataset.stage, "done");
     case "manual-exec":
