@@ -211,6 +211,25 @@ git -c http.proxy=http://127.0.0.1:18443 push
 - 加进 `tools/mutation_check.py`：故意改坏 → 跑对应测试 → 必须变红
 - 写实跑用例：真调写函数、真造塌方数据、断言抛 `RuntimeError`（见 `tests/test_guard_wiring.py`）
 
+### 长跑类验收必须同时报告「负载量」和「负载是什么」
+
+`2026-12-01` 做 v1.0.7 回归时发现：稳定性测试「连跑 30 分钟 0 畸形请求」这种结论，
+在**没人访问**的时段天生成立——没有 presence 心跳就没有连接残留，30 分钟等于空跑，
+绿了也说明不了任何问题。
+
+规矩：
+
+1. 「连跑 N 分钟」的验收，报告里必须写**这段时间有多少真实请求**（presence / health / 业务接口各多少次）。
+   没有负载的绿，判 WARN，不判 PASS。
+2. 还要写明**负载是什么**：「一个有登录态的真实页面在跑」和「脚本自己探 90 次 health」
+   证明力不一样，前者能覆盖浏览器实际的连接复用行为。
+3. 被动观察之外，要有**主动施压**：把已知会触发问题的那条请求造出来（`--only HB`
+   发 `Transfer-Encoding: chunked` 就是这个用途），别等用户撞上。
+4. 长跑期间**别跑全量测试和 `check_test_isolation`**：真实页面心跳会写运行时状态，
+   指纹比对分不清「正常写入」和「测试污染」，会出假 FAIL。
+
+参考实现：`tools/check_stability.py`（`--only J1/J2/J3/J4/HB/HEAT`）。
+
 ## 迁移后的旧路径
 
 旧组件目录 `Codex工作区\工作区\40_工具与技能\workflow_console`、`workbench_desktop`、`device_client` 等已迁走。新代码和配置不要再引用旧组件路径；业务数据路径 `manju_workspace` 仍可保留为外部数据根。
