@@ -13,7 +13,9 @@
 """
 from __future__ import annotations
 
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -138,6 +140,81 @@ class PrevizTests(unittest.TestCase):
             result = executors.run("previz", "run_x", STATE, apply=True)
         self.assertFalse(result["ok"])
         self.assertIn("已经在运行", result["error"])
+
+
+class AssetGenBackupTests(unittest.TestCase):
+    """写入前必须先留「改动前清单」（Claude 2026-12-01 的回归口径）。
+
+    真出图会往 02_资产库 写文件，没有这份清单，事后没人说得清哪几张被换了。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.play = Path(self.tmp.name)
+        self.assets = self.play / "02_资产库" / "仿真人" / "测试剧"
+        (self.assets / "人物").mkdir(parents=True)
+        (self.assets / "人物" / "女主.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
+        (self.assets / "资产清单.json").write_text('{"人物设定": []}', encoding="utf-8")
+        self.runs = self.play / "_inbox" / "pipelines"
+        self.runs.mkdir(parents=True)
+        self.state = {**STATE, "paths": {"asset_dir": str(self.assets)}}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_apply_snapshots_before_submitting(self):
+        seen = {}
+
+        def fake_generate(_run_id):
+            # 提交那一刻，清单必须已经写在盘上（顺序断言，不是事后存在就算）
+            found = list(self.runs.rglob("manifest.json"))
+            seen["manifests"] = [p for p in found if "asset_gen_backup" in str(p)]
+            return {"ok": True, "submitted": 1}
+
+        with mock.patch("zizi.probe", return_value={"ok": True}), \
+             mock.patch("pipeline.RUNS_ROOT", self.runs), \
+             mock.patch("pipeline.asset_gen_state",
+                        return_value={"ok": True, "stage": "pending",
+                                      "result": {"entity_counts": {"character": 1}, "queue": []}}), \
+             mock.patch("pipeline.asset_gen_generate", side_effect=fake_generate):
+            result = executors.run("asset_gen", "run_x", self.state, apply=True)
+
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(seen["manifests"], "提交前没有写出改动前清单")
+        backup = result["backup"]
+        self.assertTrue(backup["ok"], backup)
+        self.assertEqual(backup["count"], 2)
+        manifest = json.loads(
+            (Path(backup["path"]) / "manifest.json").read_text(encoding="utf-8")
+        )
+        rels = sorted(item["rel"].replace("\\", "/") for item in manifest["files"])
+        self.assertEqual(rels, ["人物/女主.png", "资产清单.json"])
+        # 文本类要带 sha256，出问题时能确认「这份清单是不是同一个文件」
+        json_entry = next(i for i in manifest["files"] if i["rel"].endswith(".json"))
+        self.assertIn("sha256", json_entry)
+
+    def test_plan_mode_writes_no_snapshot(self):
+        with mock.patch("zizi.probe", return_value={"ok": True}), \
+             mock.patch("pipeline.RUNS_ROOT", self.runs), \
+             mock.patch("pipeline.asset_gen_state",
+                        return_value={"ok": True, "result": {"entity_counts": {}, "queue": []}}), \
+             mock.patch("pipeline.asset_gen_generate") as gen:
+            result = executors.run("asset_gen", "run_x", self.state)
+        self.assertTrue(result["ok"], result)
+        gen.assert_not_called()
+        self.assertFalse(list(self.runs.rglob("asset_gen_backup_*")))
+
+    def test_snapshot_failure_does_not_block_submit(self):
+        """清单拍不成不能把生图卡死，但必须在结果里说清楚。"""
+        with mock.patch("zizi.probe", return_value={"ok": True}), \
+             mock.patch("pipeline.RUNS_ROOT", Path(self.play) / "不存在的盘" / "\0bad"), \
+             mock.patch("pipeline.asset_gen_state",
+                        return_value={"ok": True, "result": {"entity_counts": {}, "queue": []}}), \
+             mock.patch("pipeline.asset_gen_generate", return_value={"ok": True, "submitted": 2}):
+            result = executors.run("asset_gen", "run_x", self.state, apply=True)
+        self.assertTrue(result["ok"], result)
+        self.assertFalse(result["backup"]["ok"])
+        self.assertIn("没拍成", result["message"])
 
 
 if __name__ == "__main__":
