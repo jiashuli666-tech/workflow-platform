@@ -786,3 +786,133 @@ html .app .topbar {
     max-height: calc(100dvh - 76px - 20px - var(--dash-composer-space, 150px) - 24px);
   }
 }
+
+/* ============================================================
+   工序卡与执行器：统一视觉规格（新增工序一律套这一套）
+
+   为什么要有这一节：后面要接 6 个执行器（白膜 / 生资产 / 导分镜 /
+   导资产 / 补音色 / 出片质检），再加高光、封面。若不定规格，
+   每加一个工序就长一个样。
+
+   实测基线（1440×900，侧栏 240px）：
+     .step                36px 高 / 13.5px 字   ← 已是 C 步口径
+     .group-title         11.5px
+     .executor-result      9px   ← 偏小
+     .executor-output      8px   ← 偏小
+     .executor-field span  9px   ← 偏小
+
+   规格：工序条目尺寸不动；执行器区字号抬到与元信息同档
+   （正文 12px / 辅助 11px / 原始输出 11px 等宽）；状态色一律从
+   --ok / --warn / --bad / --accent 派生，不新造色相。
+   ============================================================ */
+
+/* 1. 执行器字段：标签 9px → 11px，输入框 10px → 12px */
+.executor-controls .field span {
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+.executor-controls .field input,
+.executor-controls .field select {
+  font-size: 12px;
+  padding: 6px 9px;
+}
+
+/* 2. 执行器结果块：9px → 12px，行高 1.6 */
+.executor-result {
+  padding: 10px 12px;
+  border-radius: var(--radius-md, 8px);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.executor-result .executor-line {
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* 3. 原始输出：8px → 11px 等宽，底色跟面板层次对齐 */
+.executor-output {
+  max-height: 200px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 6px);
+  background: color-mix(in srgb, var(--surface) 88%, var(--bg));
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+/* 4. 两种结果状态：描边与底色从语义 token 派生 */
+.executor-result.ok {
+  border-color: color-mix(in srgb, var(--ok) 34%, var(--line));
+  background: color-mix(in srgb, var(--ok) 7%, var(--surface));
+}
+
+.executor-result.bad {
+  border-color: color-mix(in srgb, var(--bad) 34%, var(--line));
+  background: color-mix(in srgb, var(--bad) 7%, var(--surface));
+}
+
+/* 5. 执行器动作区：「自动执行」与「标记完成」并排，高度和圆角统一 */
+.executor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 8px;
+}
+
+.executor-actions .btn {
+  font-size: 12px;
+  padding: 6px 14px;
+  border-radius: var(--radius-full, 999px);
+}
+
+.executor-actions .btn.primary {
+  background: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  color: #fff;
+}
+
+/* 6. 工序条目的状态文字：9px / 10.5px → 11px，与元信息同档。
+   选择器必须带上 :root[data-theme]，否则压不过 style.css:8356
+   那条 `:root[data-theme] .step-status`（同类规则里属性选择器多一个）。 */
+:root[data-theme] .step .step-status {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.step.active .step-status {
+  color: color-mix(in srgb, var(--bg) 72%, transparent);
+}
+
+/* 7. 状态点：统一 6px + 语义色，明暗两套都能分辨 */
+.step .step-indicator,
+.step .dot {
+  width: 6px;
+  height: 6px;
+}
+
+.step.state-done .step-indicator,
+.step.state-done .dot {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 16%, transparent);
+}
+
+.step.state-needs_confirmation .step-indicator,
+.step.state-needs_confirmation .dot {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent);
+}
+
+.step.state-running .step-indicator,
+.step.state-running .dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.step.state-error .step-indicator,
+.step.state-error .dot {
+  background: var(--bad);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 18%, transparent);
+}
