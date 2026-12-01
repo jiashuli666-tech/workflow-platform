@@ -151,6 +151,28 @@ git -c http.proxy=http://127.0.0.1:18443 push
 - 桌面端：`workbench_desktop_build\WorkFlowWorkbench.exe`。
 - 修改 Python 后至少做一次 `py -m py_compile` 或对应启动检查；修改桌面壳后重新打包 EXE。`py_compile` 只查语法，不替代启动检查。
 
+### 群里某个成员「又不行了」，先看 `rooms.json` 的 models 字段
+
+`2026-12-01` 一天内同形状出现五次，每次报错都跟根因长得不像：
+
+```
+Gemini     models.gemini 空    → Failed to generate content
+OpenCode   models.opencode 空  → Model unavailable
+OpenCode   opencode.jsonc provider 空 → Model unavailable
+Grok       models.grok 空      → magpie knows no model "gemini-3.1-pro-preview-customtools"
+```
+
+**共同点：字段为空时不报「没配置」，而是拿 CLI 的内置默认模型名去问网关，网关不认识，
+于是报一个看不懂的错。** 所以排查顺序是：
+
+1. 先读 `C:\Users\j\.clawchat\rooms.json` 里对应成员的 `models.<成员>`，空的就是它
+2. 再怀疑网络、额度、凭据
+
+注意改法：**磁盘改完会被运行中的服务用内存值覆盖回去**。要么在 ClawChat 设置面板里改
+（面板改 = 内存和磁盘一起变），要么停机改完同一次启动里生效，别「改完不重启」。
+装不装得上另说——本机没有 grok 命令行时，那条通道实际是借 Gemini 引擎跑的，
+配了模型名也只是让默认名不再被拒，能力边界还是那个引擎的。
+
 ## 数据与安全
 
 - 业务项目数据仍位于 `D:\我的文件\AI模型工作区\Codex工作区\工作区\manju_workspace`，不要随意迁移或覆盖。
