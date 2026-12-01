@@ -190,6 +190,42 @@ class DataExportTest(unittest.TestCase):
 
         self.assertEqual(before, after, "updated_at 变了不应该影响任何导出数字")
 
+    def test_deliver_prefers_chengpian_over_gaoguang(self):
+        """同时有「成片」和「高光成片」时只能用「成片」，并集会让时长虚高。"""
+        (self.deliver / "成片").mkdir()
+        (self.deliver / "高光成片").mkdir()
+        for name in ("1.mp4", "2.mp4"):
+            (self.deliver / "成片" / name).write_bytes(b"x")
+        for name in ("1.mp4", "2.mp4", "3.mp4", "4.mp4"):
+            (self.deliver / "高光成片" / name).write_bytes(b"x")
+        run_id, _ = self._write_run()
+        with mock.patch.object(data_export, "duration_seconds", return_value=600.0):
+            report = data_export.build(run_id)
+        # 只有「成片」那 2 个参与计算，不是 6 个
+        self.assertEqual(len(report["episodes"]), 2)
+        self.assertEqual(report["cost_rows"][0]["换算(分钟)"], 20.0)
+
+    def test_failed_probe_is_declared_in_sample_note(self):
+        """采样里有个别读不出时，合计偏小必须写进 sample_note，不能只进 warnings。"""
+        (self.deliver / "成片").mkdir()
+        for name in ("1.mp4", "2.mp4", "3.mp4"):
+            (self.deliver / "成片" / name).write_bytes(b"x")
+        run_id, _ = self._write_run()
+        # 第 2 个读不出，其余 600 秒
+        seq = iter([600.0, None, 600.0])
+
+        def fake(_video):
+            return next(seq)
+
+        with mock.patch.object(data_export, "duration_seconds", side_effect=fake):
+            report = data_export.build(run_id)
+        note = report["sample_note"]
+        self.assertIn("读不出时长", note)
+        self.assertIn("偏小", note)
+        self.assertIn("实际参与合计 2 个", note)
+        # 合计只按 2 个算 = 20 分钟
+        self.assertEqual(report["cost_rows"][0]["换算(分钟)"], 20.0)
+
     def test_duration_text_pads_seconds_to_two_digits(self):
         """duration-rule-v1：15 分 30 秒必须写 15.30，不能写 15.3。"""
         self.assertEqual(data_export._fmt_mmss(930.0), "15.30")

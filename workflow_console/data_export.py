@@ -165,15 +165,29 @@ def _collect_deliver(project: dict) -> tuple[list[Path], str]:
     if not root.is_dir():
         return [], f"成片目录不存在：{root}"
     files: list[Path] = []
+    used_layer = ""
+    # 按优先级取第一个有内容的层，不能并集：
+    # 一部剧同时有「成片」和「高光成片」时，并集会把高光片段再算一遍，总时长直接虚高。
     for layer in _DELIVER_LAYERS:
         bucket = root / layer
         if bucket.is_dir():
-            files.extend(sorted(bucket.glob("*.mp4")))
+            found = sorted(bucket.glob("*.mp4"))
+            if found:
+                files = found
+                used_layer = layer
+                break
     if not files:
         files = sorted(root.glob("*.mp4"))
+        if files:
+            used_layer = "根目录"
     if not files:
         # 兼容 04_成片/<风格>/<剧名>/ 这种带风格层的新结构
-        files = sorted(p for p in root.rglob("*.mp4") if p.parent.name in _DELIVER_LAYERS)
+        for layer in _DELIVER_LAYERS:
+            found = sorted(p for p in root.rglob("*.mp4") if p.parent.name == layer)
+            if found:
+                files = found
+                used_layer = layer
+                break
     # 文件名是 41.mp4 / 100.mp4 这种数字，字符串排序会把 100 排到 2 前面；
     # 「只量前 N 个」采样的必须是真正靠前的集，不是字典序靠前的集。
     files = sorted(files, key=lambda p: (_episode_number(p) is None, _episode_number(p) or 0))
@@ -239,12 +253,19 @@ def build(run_id: str) -> dict:
     durations: list[tuple[int | None, Path, float]] = []
     truncated = len(videos) > MAX_PROBE_VIDEOS
     probe_list = videos[:MAX_PROBE_VIDEOS]
+    failed_probe: list[str] = []
     for video in probe_list:
         secs = duration_seconds(video)
         if secs is None:
+            failed_probe.append(video.name)
             warns.append(f"读不出时长：{video.name}")
             continue
         durations.append((_episode_number(video), video, secs))
+    if failed_probe:
+        warns.append(
+            f"本批 {len(probe_list)} 个成片里有 {len(failed_probe)} 个读不出时长；"
+            "「时长/换算」只按读出来的那部分算，比实际偏小"
+        )
     if truncated:
         warns.append(
             f"成片共 {len(videos)} 个，本次只量了前 {MAX_PROBE_VIDEOS} 个；"
@@ -339,10 +360,21 @@ def build(run_id: str) -> dict:
             "completed": sb.get("completed"),
             "failed": sb.get("failed"),
         },
-        "sample_note": (
-            f"时长按前 {len(probe_list)}/{len(videos)} 个成片采样，非全剧合计"
-            if truncated
-            else ""
+        "sample_note": "；".join(
+            note for note in (
+                (
+                    f"时长按前 {len(probe_list)}/{len(videos)} 个成片采样，非全剧合计"
+                    if truncated else ""
+                ),
+                (
+                    f"本批 {len(failed_probe)}/{len(probe_list)} 个读不出时长，合计偏小"
+                    if failed_probe else ""
+                ),
+                (
+                    f"实际参与合计 {len(durations)} 个"
+                    if (truncated or failed_probe) else ""
+                ),
+            ) if note
         ),
         "rule_version": "duration-rule-v1",
         "unavailable": unavailable,
